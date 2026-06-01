@@ -1,174 +1,716 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PA Agent Web</title>
-    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
-    <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
-    <link rel="stylesheet" href="/static/css/app.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PA Agent — 交易分析终端</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
 </head>
-<body>
-    <div id="app">
-        <header class="top-bar">PA Agent Web — {{ frame?.symbol }} {{ frame?.timeframe }}</header>
-        <main class="layout">
-            <div ref="chartContainer" class="chart-container"></div>
-            <aside class="sidebar">
-                <section class="panel">
-                    <h3>分析决策</h3>
-                    <div v-if="decision" class="decision">
-                        <p>方向: <span :class="decisionClass">{{ decision.order_direction }}</span></p>
-                        <p>入场: {{ decision.entry_price }}</p>
-                        <p>止盈: {{ decision.take_profit_price }}</p>
-                        <p>止损: {{ decision.stop_loss_price }}</p>
-                    </div>
-                    <div v-else-if="analyzing" class="reasoning">
-                        <p>{{ reasoningText }}</p>
-                    </div>
-                    <div v-else>等待分析...</div>
-                    <button @click="runAnalysis" :disabled="analyzing">
-                        {{ analyzing ? "分析中..." : "提交分析" }}
-                    </button>
-                </section>
-                <section class="panel">
-                    <h3>设置</h3>
-                    <label>品种 <input v-model="settings.symbol" /></label>
-                    <label>周期 <input v-model="settings.timeframe" /></label>
-                    <label>数据源 <input v-model="settings.data_source" /></label>
-                    <button @click="applySettings">保存</button>
-                </section>
-            </aside>
-        </main>
+<body data-state="idle" data-view="decision">
+  <div id="app">
+    <main class="app">
+      <!-- ====== Header ====== -->
+      <header class="app-header">
+        <div class="brand">PA Agent</div>
+        <div class="brand-subtitle">Trading Terminal · 分析仅供参考，不构成投资建议</div>
+        <span class="pill green">API 已配置</span>
+        <span class="pill" style="cursor:pointer;" @click="showSettingsModal=true">设置</span>
+      </header>
+
+      <!-- ====== Flow Bar ====== -->
+      <section class="flow-bar" aria-label="分析流程">
+        <div class="steps">
+          <div class="step" :class="{done: flowStep>=0, active: flowStep===0}">
+            <span class="dot"></span>
+            <span class="step-name">数据</span>
+            <span class="step-caption">{{ dataSourceStatus }}</span>
+          </div>
+          <div class="step" :class="{done: flowStep>=1, active: flowStep===1}">
+            <span class="dot"></span>
+            <span class="step-name">快照</span>
+            <span class="step-caption">{{ snapshotStatus }}</span>
+          </div>
+          <div class="step" :class="{done: flowStep>=2, active: flowStep===2}">
+            <span class="dot"></span>
+            <span class="step-name">诊断</span>
+            <span class="step-caption">{{ stage1Status }}</span>
+          </div>
+          <div class="step" :class="{done: flowStep>=3, active: flowStep===3}">
+            <span class="dot"></span>
+            <span class="step-name">决策</span>
+            <span class="step-caption">{{ stage2Status }}</span>
+          </div>
+          <div class="step" :class="{done: flowStep>=4, active: flowStep===4}">
+            <span class="dot"></span>
+            <span class="step-name">追问</span>
+            <span class="step-caption">可继续分析</span>
+          </div>
+        </div>
+        <div class="state-switcher">
+          <button type="button" :class="{active: appState==='idle'}" @click="setState('idle')">空闲</button>
+          <button type="button" :class="{active: appState==='analyzing'}" @click="setState('analyzing')">分析中</button>
+          <button type="button" :class="{active: appState==='done'}" @click="setState('done')">决策完成</button>
+          <button type="button" :class="{active: appState==='error'}" @click="setState('error')">异常</button>
+        </div>
+      </section>
+
+      <!-- ====== Toolbar ====== -->
+      <section class="toolbar" aria-label="操作区">
+        <div class="tool-group">
+          <div class="field">
+            <label>数据来源</label>
+            <div class="select-like"><input v-model="settings.data_source" placeholder="rqdata" /></div>
+          </div>
+          <div class="field">
+            <label>品种</label>
+            <div class="select-like symbol"><input v-model="settings.symbol" placeholder="SA2609" /></div>
+          </div>
+          <div class="field">
+            <label>周期</label>
+            <div class="select-like"><input v-model="settings.timeframe" placeholder="1h" /></div>
+          </div>
+          <button class="button secondary" type="button" @click="fetchData">获取数据</button>
+        </div>
+        <div class="tool-group">
+          <span class="checkbox" :class="{checked: waitForClose}" @click="waitForClose=!waitForClose"></span>
+          <span style="color:var(--fg-2);font-size:12px;">等待最新K线收盘后提交</span>
+        </div>
+        <div class="tool-group" style="justify-content: flex-end;">
+          <button class="button primary" type="button" @click="submitAnalysis" :disabled="analyzing">
+            {{ analyzing ? '分析中...' : '提交分析' }}
+          </button>
+          <button class="button secondary" type="button" @click="showToast('增量分析已启动')">增量分析</button>
+          <button class="button secondary" type="button" @click="toggleLive">
+            {{ isLive ? '暂停更新' : '实时更新' }}
+          </button>
+        </div>
+      </section>
+
+      <!-- ====== Workspace ====== -->
+      <section class="workspace">
+        <!-- Chart -->
+        <div class="chart-panel">
+          <div class="panel-titlebar">
+            <span class="panel-title">{{ frame?.symbol || '---' }} · {{ frame?.timeframe || '--' }}</span>
+            <span class="panel-meta">{{ barCount }} 根K线 · EMA20</span>
+            <span class="pill green decision-ready-state" v-if="isLive">实时刷新中</span>
+            <span class="pill amber snapshot-state" v-else>快照冻结</span>
+          </div>
+          <div class="chart-canvas-wrap" ref="chartWrap">
+            <canvas ref="klineCanvas"></canvas>
+            <div class="price-axis" ref="priceAxis"></div>
+            <div class="time-axis" ref="timeAxis"></div>
+            <div class="vol-label">成交量 (VOL)</div>
+            <div class="crosshair" ref="crosshair">
+              <div class="vline" ref="crossV"></div>
+              <div class="hline" ref="crossH"></div>
+            </div>
+            <div class="chart-tooltip" ref="tooltip"></div>
+          </div>
+          <div class="chart-legend">
+            <span class="legend-item"><span class="legend-dot" style="background:var(--chart-line-2)"></span>EMA10</span>
+            <span class="legend-item"><span class="legend-dot" style="background:var(--chart-line)"></span>EMA20</span>
+            <span class="legend-item"><span class="legend-dot" style="background:var(--chart-line-3)"></span>EMA60</span>
+            <span class="legend-item"><span class="legend-dot" style="background:var(--chart-up)"></span>涨</span>
+            <span class="legend-item"><span class="legend-dot" style="background:var(--chart-down)"></span>跌</span>
+          </div>
+          <div class="chart-footer">
+            <span>滚轮缩放 · 拖拽平移 · 当前为分析快照</span>
+            <span>Price {{ lastClose || '--' }} · EMA20 {{ lastEma20 || '--' }}</span>
+          </div>
+        </div>
+
+        <!-- AI Panel -->
+        <aside class="ai-panel">
+          <nav class="tabs" aria-label="AI 侧栏">
+            <button class="tab" :class="{active: aiView==='live'}" @click="aiView='live'">实时</button>
+            <button class="tab" :class="{active: aiView==='decision'}" @click="aiView='decision'">决策</button>
+            <button class="tab" :class="{active: aiView==='raw'}" @click="aiView='raw'">原始</button>
+          </nav>
+
+          <div class="summary-strip" v-if="decision">
+            <div class="metric primary">
+              <span class="label">最终动作</span>
+              <span class="value">{{ decision.order_direction || '等待' }}</span>
+            </div>
+            <div class="metric">
+              <span class="label">订单类型</span>
+              <span class="value">{{ decision.order_type || '--' }}</span>
+            </div>
+            <div class="metric">
+              <span class="label">入场价</span>
+              <span class="value">{{ decision.entry_price || '--' }}</span>
+            </div>
+            <div class="metric">
+              <span class="label">止盈价</span>
+              <span class="value">{{ decision.take_profit_price || '--' }}</span>
+            </div>
+            <div class="metric">
+              <span class="label">止损价</span>
+              <span class="value">{{ decision.stop_loss_price || '--' }}</span>
+            </div>
+          </div>
+          <div class="summary-strip" v-else-if="analyzing">
+            <div class="metric primary">
+              <span class="label">状态</span>
+              <span class="value">分析中...</span>
+            </div>
+          </div>
+          <div class="summary-strip" v-else>
+            <div class="metric primary">
+              <span class="label">状态</span>
+              <span class="value">等待分析</span>
+            </div>
+          </div>
+
+          <div class="ai-content">
+            <!-- Decision View -->
+            <div class="decision-layout" v-if="aiView==='decision'">
+              <section class="section">
+                <div class="section-title">
+                  <span>决策摘要</span>
+                  <span class="pill" :class="decisionPillClass">{{ decision?.order_direction || 'Wait' }}</span>
+                </div>
+                <div class="decision-list" v-if="decision">
+                  <div class="decision-row"><span class="key">订单类型</span><span class="val">{{ decision.order_type }}</span></div>
+                  <div class="decision-row"><span class="key">交易方向</span><span class="val">{{ decision.order_direction }}</span></div>
+                  <div class="decision-row"><span class="key">入场价格</span><span class="val">{{ decision.entry_price }}</span></div>
+                  <div class="decision-row"><span class="key">止盈价格</span><span class="val">{{ decision.take_profit_price }}</span></div>
+                  <div class="decision-row"><span class="key">止损价格</span><span class="val">{{ decision.stop_loss_price }}</span></div>
+                </div>
+                <div class="decision-list" v-else>
+                  <div class="decision-row"><span class="key">状态</span><span class="val">暂无决策</span></div>
+                </div>
+              </section>
+
+              <section class="section">
+                <div class="section-title">
+                  <span>分析过程</span>
+                  <span class="pill blue">AI</span>
+                </div>
+                <div v-if="reasoningText" style="padding:12px;color:var(--fg-2);font-size:12px;line-height:1.7;white-space:pre-wrap;">
+                  {{ reasoningText }}
+                </div>
+                <div v-else style="padding:12px;color:var(--fg-3);font-size:12px;">
+                  点击「提交分析」开始 AI 分析...
+                </div>
+              </section>
+            </div>
+
+            <!-- Live Stream View -->
+            <div class="stream-block" v-if="aiView==='live'">
+              <div class="stream-card" v-for="(msg, idx) in streamMessages" :key="idx">
+                <strong>{{ msg.title }}</strong><br />{{ msg.text }}
+              </div>
+              <div v-if="streamMessages.length===0" style="color:var(--fg-3);font-size:12px;padding:12px;">
+                暂无实时消息
+              </div>
+            </div>
+
+            <!-- Raw JSON View -->
+            <pre class="code-block" v-if="aiView==='raw'">{{ rawJson }}</pre>
+          </div>
+
+          <div class="followup">
+            <input v-model="followupText" placeholder="追问当前分析..." @keyup.enter="sendFollowup" />
+            <div class="followup-actions">
+              <button class="send" type="button" @click="sendFollowup">发送</button>
+              <button type="button" @click="followupText=''">清空</button>
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- ====== Status Bar ====== -->
+      <footer class="statusbar">
+        <span>{{ statusText }}</span>
+        <span>
+          上下文
+          <span class="progress">
+            <span class="progress-track"><span class="progress-fill" :style="{width: tokenPct+'%'}"></span></span>
+            <span>{{ tokenText }}</span>
+          </span>
+        </span>
+      </footer>
+    </main>
+
+    <!-- Settings Modal -->
+    <div v-if="showSettingsModal" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:10000;display:grid;place-items:center;" @click.self="showSettingsModal=false">
+      <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:20px;width:400px;max-width:90vw;">
+        <h3 style="margin-bottom:16px;font-size:15px;">设置</h3>
+        <div style="display:grid;gap:12px;margin-bottom:16px;">
+          <div class="field"><label>品种</label><div class="select-like symbol"><input v-model="settings.symbol" /></div></div>
+          <div class="field"><label>周期</label><div class="select-like"><input v-model="settings.timeframe" /></div></div>
+          <div class="field"><label>数据源</label><div class="select-like"><input v-model="settings.data_source" /></div></div>
+          <div class="field"><label>分析K线数</label><div class="select-like"><input v-model.number="settings.bar_count" type="number" /></div></div>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button class="button secondary" @click="showSettingsModal=false">取消</button>
+          <button class="button primary" @click="saveAndClose">保存</button>
+        </div>
+      </div>
     </div>
-    <script type="module">
-        import { createChart } from "/static/js/chart.js";
-        import { createStream } from "/static/js/stream.js";
-        import { fetchSnapshot, submitAnalysis, fetchSettings, saveSettings } from "/static/js/api.js";
 
-        const { createApp, ref, onMounted, onUnmounted, computed } = Vue;
+    <div class="toast" :class="[toastType, {show: toastShow}]">{{ toastMsg }}</div>
+  </div>
 
-        createApp({
-            setup() {
-                const frame = ref(null);
-                const chartContainer = ref(null);
-                let chart = null;
-                let cleanupStream = null;
+  <script type="module">
+    import { fetchSnapshot, submitAnalysis, fetchSettings, saveSettings } from "/static/js/api.js";
+    import { createStream } from "/static/js/stream.js";
 
-                // Analysis state
-                const analyzing = ref(false);
-                const decision = ref(null);
-                const reasoningText = ref("");
+    const { createApp, ref, computed, onMounted, onUnmounted, watch, nextTick } = Vue;
 
-                const decisionClass = computed(() => {
-                    const d = decision.value?.order_direction || "";
-                    return d.includes("多") ? "long" : d.includes("空") ? "short" : "";
-                });
+    createApp({
+      setup() {
+        // Refs
+        const klineCanvas = ref(null);
+        const chartWrap = ref(null);
+        const priceAxis = ref(null);
+        const timeAxis = ref(null);
+        const crosshair = ref(null);
+        const crossV = ref(null);
+        const crossH = ref(null);
+        const tooltip = ref(null);
 
-                // Settings state
-                const settings = ref({ symbol: "", timeframe: "", data_source: "" });
+        // State
+        const frame = ref(null);
+        const analyzing = ref(false);
+        const decision = ref(null);
+        const reasoningText = ref("");
+        const appState = ref("idle");
+        const aiView = ref("decision");
+        const isLive = ref(true);
+        const waitForClose = ref(true);
+        const flowStep = ref(0);
+        const streamMessages = ref([]);
+        const followupText = ref("");
+        const showSettingsModal = ref(false);
+        const settings = ref({ symbol: "", timeframe: "", data_source: "", bar_count: 80 });
 
-                async function runAnalysis() {
-                    analyzing.value = true;
-                    decision.value = null;
-                    reasoningText.value = "";
-                    try {
-                        const res = await submitAnalysis();
-                        // Read SSE stream
-                        const reader = res.body.getReader();
-                        const decoder = new TextDecoder();
-                        let buffer = "";
-                        while (true) {
-                            const { done, value } = await reader.read();
-                            if (done) break;
-                            buffer += decoder.decode(value, { stream: true });
-                            const lines = buffer.split("\n");
-                            buffer = lines.pop() || "";
-                            for (let i = 0; i < lines.length; i++) {
-                                const line = lines[i];
-                                if (line.startsWith("data: ")) {
-                                    try {
-                                        const data = JSON.parse(line.slice(6));
-                                        if (data.event === "stage1_reasoning" || data.event === "stage2_content") {
-                                            reasoningText.value = data.text;
-                                        } else if (data.event === "stage2_decision") {
-                                            decision.value = data;
-                                        } else if (data.event === "done") {
-                                            analyzing.value = false;
-                                        }
-                                    } catch (parseErr) {
-                                        console.error("SSE parse error:", parseErr);
-                                    }
-                                }
-                            }
-                        }
-                    } catch (e) {
-                        console.error("Analysis failed:", e);
-                    } finally {
-                        analyzing.value = false;
-                    }
-                }
+        // Toast
+        const toastMsg = ref("");
+        const toastType = ref("");
+        const toastShow = ref(false);
+        let toastTimer = null;
 
-                async function applySettings() {
-                    try {
-                        await saveSettings({
-                            general: {
-                                last_symbol: settings.value.symbol,
-                                last_timeframe: settings.value.timeframe,
-                                last_data_source: settings.value.data_source,
-                            }
-                        });
-                        alert("设置已保存");
-                    } catch (e) {
-                        console.error("Save settings failed:", e);
-                        alert("保存失败");
-                    }
-                }
+        // Canvas
+        let ctx = null;
+        let cleanupStream = null;
+        let canvasDpr = 1;
 
-                onMounted(async () => {
-                    // Wait one tick so the DOM layout is stable before creating the chart
-                    await new Promise(r => requestAnimationFrame(r));
+        const barCount = computed(() => frame.value?.bars?.length || 0);
+        const lastClose = computed(() => frame.value?.bars?.[0]?.close);
+        const lastEma20 = computed(() => {
+          const ema = frame.value?.indicators?.ema20;
+          return ema?.length ? ema[ema.length - 1] : null;
+        });
 
-                    chart = createChart(chartContainer.value);
-                    window.addEventListener("resize", chart.resize);
-                    chart.resize();
+        const decisionPillClass = computed(() => {
+          const d = decision.value?.order_direction || "";
+          if (d.includes("多")) return "green";
+          if (d.includes("空")) return "red";
+          return "amber";
+        });
 
-                    try {
-                        const data = await fetchSnapshot();
-                        frame.value = data;
-                        chart.update(data);
-                    } catch (e) {
-                        console.error("Failed to load snapshot:", e);
-                    }
+        const dataSourceStatus = computed(() => settings.value.data_source ? `${settings.value.data_source} 已连接` : "未连接");
+        const snapshotStatus = computed(() => frame.value ? `${frame.value.bars?.length || 0} 根K线` : "等待数据");
+        const stage1Status = computed(() => analyzing.value ? "诊断中..." : (decision.value ? "已完成" : "等待提交"));
+        const stage2Status = computed(() => analyzing.value ? "决策中..." : (decision.value ? "已完成" : "等待提交"));
 
-                    cleanupStream = createStream((data) => {
-                        frame.value = data;
-                        chart.update(data);
-                    });
+        const statusText = computed(() => {
+          if (appState.value === "error") return "数据异常 · 请检查配置";
+          if (appState.value === "analyzing") return `AI 分析中 · ${settings.value.symbol} ${settings.value.timeframe}`;
+          if (appState.value === "done") return `分析完成 · ${settings.value.symbol} ${settings.value.timeframe}`;
+          return `等待 · ${settings.value.symbol || '--'} ${settings.value.timeframe || '--'}`;
+        });
 
-                    // Load settings
-                    try {
-                        const s = await fetchSettings();
-                        settings.value.symbol = s.general.last_symbol || "";
-                        settings.value.timeframe = s.general.last_timeframe || "";
-                        settings.value.data_source = s.general.last_data_source || "";
-                    } catch (e) {
-                        console.error("Failed to load settings:", e);
-                    }
-                });
+        const tokenPct = computed(() => 0);
+        const tokenText = computed(() => "0% · 0 / 2,000,000");
 
-                onUnmounted(() => {
-                    if (cleanupStream) cleanupStream();
-                    window.removeEventListener("resize", chart.resize);
-                    if (chart) chart.destroy();
-                });
+        const rawJson = computed(() => JSON.stringify(decision.value || { status: "waiting" }, null, 2));
 
-                return {
-                    frame, chartContainer,
-                    analyzing, decision, reasoningText, decisionClass,
-                    settings, runAnalysis, applySettings,
-                };
+        function showToast(msg, type = "ok") {
+          toastMsg.value = msg;
+          toastType.value = type;
+          toastShow.value = true;
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => toastShow.value = false, 2200);
+        }
+
+        function setState(state) {
+          appState.value = state;
+          document.body.dataset.state = state;
+          if (state === "idle") flowStep.value = 0;
+          else if (state === "analyzing") flowStep.value = 2;
+          else if (state === "done") flowStep.value = 4;
+          else if (state === "error") flowStep.value = 3;
+        }
+
+        watch(aiView, (v) => { document.body.dataset.view = v; });
+        watch(appState, (s) => { document.body.dataset.state = s; });
+
+        // ==================== Canvas Drawing ====================
+        function resizeCanvas() {
+          const canvas = klineCanvas.value;
+          const wrap = chartWrap.value;
+          if (!canvas || !wrap) return;
+          const dpr = window.devicePixelRatio || 1;
+          canvasDpr = dpr;
+          canvas.width = wrap.clientWidth * dpr;
+          canvas.height = wrap.clientHeight * dpr;
+          canvas.style.width = wrap.clientWidth + "px";
+          canvas.style.height = wrap.clientHeight + "px";
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawKline();
+        }
+
+        function getCssVar(name) {
+          return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        }
+
+        function drawKline() {
+          const canvas = klineCanvas.value;
+          const wrap = chartWrap.value;
+          if (!canvas || !wrap || !frame.value) return;
+
+          const w = wrap.clientWidth;
+          const h = wrap.clientHeight;
+          ctx.clearRect(0, 0, w, h);
+
+          const bars = frame.value.bars;
+          const indicators = frame.value.indicators;
+          if (!bars || bars.length === 0) return;
+
+          const marginLeft = 50;
+          const marginRight = 16;
+          const marginTop = 24;
+          const marginBottom = 48;
+          const volHeight = 72;
+          const chartH = h - marginTop - marginBottom - volHeight;
+          const chartW = w - marginLeft - marginRight;
+
+          // Price range
+          let minP = Infinity, maxP = -Infinity;
+          bars.forEach(b => { minP = Math.min(minP, b.low); maxP = Math.max(maxP, b.high); });
+          if (indicators?.ema20) indicators.ema20.forEach(p => { if (!isNaN(p)) { minP = Math.min(minP, p); maxP = Math.max(maxP, p); } });
+          if (indicators?.ema10) indicators.ema10.forEach(p => { if (!isNaN(p)) { minP = Math.min(minP, p); maxP = Math.max(maxP, p); } });
+          if (indicators?.ema60) indicators.ema60.forEach(p => { if (!isNaN(p)) { minP = Math.min(minP, p); maxP = Math.max(maxP, p); } });
+          const pad = (maxP - minP) * 0.05;
+          minP -= pad; maxP += pad;
+          if (minP === maxP) { minP -= 1; maxP += 1; }
+
+          // Volumes
+          const volumes = bars.map(b => b.volume);
+          const maxVol = Math.max(...volumes) * 1.15 || 1;
+
+          // Grid
+          ctx.strokeStyle = getCssVar("--chart-grid");
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 4]);
+          for (let i = 0; i <= 4; i++) {
+            const y = marginTop + chartH * (i / 4);
+            ctx.beginPath(); ctx.moveTo(marginLeft, y); ctx.lineTo(w - marginRight, y); ctx.stroke();
+          }
+          for (let i = 0; i <= 6; i++) {
+            const x = marginLeft + chartW * (i / 6);
+            ctx.beginPath(); ctx.moveTo(x, marginTop); ctx.lineTo(x, h - marginBottom); ctx.stroke();
+          }
+          ctx.setLineDash([]);
+
+          // Price axis
+          const pa = priceAxis.value;
+          if (pa) {
+            pa.innerHTML = "";
+            for (let i = 0; i <= 4; i++) {
+              const price = maxP - i * (maxP - minP) / 4;
+              const span = document.createElement("span");
+              span.textContent = price.toFixed(1);
+              pa.appendChild(span);
             }
-        }).mount("#app");
-    </script>
+          }
+
+          // Time axis
+          const ta = timeAxis.value;
+          if (ta) {
+            ta.innerHTML = "";
+            const step = Math.max(1, Math.floor(bars.length / 6));
+            for (let i = 0; i < bars.length; i += step) {
+              const span = document.createElement("span");
+              const d = new Date(bars[i].ts_open);
+              span.textContent = `${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+              ta.appendChild(span);
+            }
+          }
+
+          const gap = chartW / bars.length;
+          const candleW = Math.max(2, gap * 0.55);
+
+          // Candles (oldest first for drawing)
+          const drawBars = [...bars].reverse();
+          drawBars.forEach((b, i) => {
+            const x = marginLeft + gap * i + gap / 2;
+            const yH = marginTop + chartH * (1 - (b.high - minP) / (maxP - minP));
+            const yL = marginTop + chartH * (1 - (b.low - minP) / (maxP - minP));
+            const yO = marginTop + chartH * (1 - (b.open - minP) / (maxP - minP));
+            const yC = marginTop + chartH * (1 - (b.close - minP) / (maxP - minP));
+            const up = b.close >= b.open;
+            const color = up ? getCssVar("--chart-up") : getCssVar("--chart-down");
+
+            ctx.strokeStyle = color;
+            ctx.fillStyle = color;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(x, yH); ctx.lineTo(x, yL); ctx.stroke();
+            const bodyTop = Math.min(yO, yC);
+            const bodyH = Math.max(1, Math.abs(yO - yC));
+            ctx.fillRect(x - candleW / 2, bodyTop, candleW, bodyH);
+          });
+
+          // EMA lines
+          function drawEMA(points, colorVar, width) {
+            const arr = points.slice().reverse();
+            ctx.strokeStyle = getCssVar(colorVar);
+            ctx.lineWidth = width;
+            ctx.beginPath();
+            let started = false;
+            arr.forEach((p, i) => {
+              if (isNaN(p)) return;
+              const x = marginLeft + gap * i + gap / 2;
+              const y = marginTop + chartH * (1 - (p - minP) / (maxP - minP));
+              if (!started) { ctx.moveTo(x, y); started = true; }
+              else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+          }
+          if (indicators) {
+            drawEMA(indicators.ema10 || [], "--chart-line-2", 1.5);
+            drawEMA(indicators.ema20 || [], "--chart-line", 2);
+            drawEMA(indicators.ema60 || [], "--chart-line-3", 1.5);
+          }
+
+          // Volume bars
+          const volTop = marginTop + chartH + 14;
+          drawBars.forEach((b, i) => {
+            const x = marginLeft + gap * i + gap / 2;
+            const vh = (b.volume / maxVol) * volHeight;
+            const up = b.close >= b.open;
+            const color = up ? getCssVar("--chart-vol-up") : getCssVar("--chart-vol-down");
+            ctx.fillStyle = color;
+            ctx.fillRect(x - candleW / 2, volTop + volHeight - vh, candleW, vh);
+          });
+
+          // Volume separator
+          ctx.strokeStyle = getCssVar("--border");
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath(); ctx.moveTo(marginLeft, volTop - 4); ctx.lineTo(w - marginRight, volTop - 4); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Crosshair
+        function onMouseMove(e) {
+          const wrap = chartWrap.value;
+          const canvas = klineCanvas.value;
+          if (!wrap || !canvas || !frame.value) return;
+          const rect = wrap.getBoundingClientRect();
+          const mx = e.clientX - rect.left;
+          const my = e.clientY - rect.top;
+          const w = rect.width;
+          const h = rect.height;
+          const marginLeft = 50;
+          const marginRight = 16;
+          const marginTop = 24;
+          const marginBottom = 48;
+          const volHeight = 72;
+          const chartH = h - marginTop - marginBottom - volHeight;
+          const chartW = w - marginLeft - marginRight;
+
+          if (mx < marginLeft || mx > w - marginRight || my < marginTop || my > h - marginBottom) {
+            crosshair.value?.classList.remove("active");
+            tooltip.value?.classList.remove("active");
+            return;
+          }
+
+          const bars = frame.value.bars;
+          const gap = chartW / bars.length;
+          const idx = Math.min(bars.length - 1, Math.max(0, Math.floor((mx - marginLeft) / gap)));
+          const c = bars[bars.length - 1 - idx]; // reverse index
+          const x = marginLeft + gap * idx + gap / 2;
+
+          crossV.value.style.left = x + "px";
+          crossH.value.style.top = my + "px";
+          crosshair.value?.classList.add("active");
+
+          const up = c.close >= c.open;
+          const changeColor = up ? "tt-up" : "tt-down";
+          const changeSign = up ? "+" : "";
+          const changeVal = (c.close - c.open).toFixed(1);
+          const changePct = c.open ? ((c.close - c.open) / c.open * 100).toFixed(2) : "0.00";
+
+          tooltip.value.innerHTML =
+            '<div class="tt-row"><span class="tt-label">#' + (idx + 1) + '</span></div>' +
+            '<div class="tt-row"><span class="tt-label">O</span><span>' + c.open + '</span><span class="tt-label">H</span><span>' + c.high + '</span></div>' +
+            '<div class="tt-row"><span class="tt-label">L</span><span>' + c.low + '</span><span class="tt-label">C</span><span class="' + changeColor + '">' + c.close + '</span></div>' +
+            '<div class="tt-row"><span class="tt-label">Change</span><span class="' + changeColor + '">' + changeSign + changeVal + ' (' + changeSign + changePct + '%)</span></div>';
+          tooltip.value?.classList.add("active");
+        }
+        function onMouseLeave() {
+          crosshair.value?.classList.remove("active");
+          tooltip.value?.classList.remove("active");
+        }
+
+        // ==================== API Integration ====================
+        async function fetchData() {
+          showToast("正在获取数据...", "info");
+          try {
+            const data = await fetchSnapshot();
+            frame.value = data;
+            showToast("数据已更新", "ok");
+            drawKline();
+          } catch (e) {
+            console.error(e);
+            showToast("获取数据失败", "warn");
+            setState("error");
+          }
+        }
+
+        async function submitAnalysis() {
+          if (analyzing.value) return;
+          analyzing.value = true;
+          decision.value = null;
+          reasoningText.value = "";
+          streamMessages.value = [];
+          setState("analyzing");
+
+          try {
+            const res = await submitAnalysis(settings.value.bar_count || 80, "balanced");
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            let rawEvents = [];
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split("\n");
+              buffer = lines.pop() || "";
+              for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                if (line.startsWith("data: ")) {
+                  try {
+                    const data = JSON.parse(line.slice(6));
+                    rawEvents.push(data);
+                    if (data.event === "stage1_reasoning" || data.event === "stage2_content") {
+                      reasoningText.value += data.text + "\n";
+                    } else if (data.event === "stage1_result") {
+                      streamMessages.value.push({ title: "阶段一 · 市场诊断", text: JSON.stringify(data) });
+                    } else if (data.event === "stage2_decision") {
+                      decision.value = data;
+                      streamMessages.value.push({ title: "阶段二 · 交易决策", text: JSON.stringify(data) });
+                    } else if (data.event === "done") {
+                      setState("done");
+                      analyzing.value = false;
+                      showToast("分析完成", "ok");
+                    }
+                  } catch (err) { console.warn("SSE parse error:", err); }
+                }
+              }
+            }
+          } catch (e) {
+            console.error("Analysis failed:", e);
+            showToast("分析失败", "warn");
+            setState("error");
+            analyzing.value = false;
+          }
+        }
+
+        function toggleLive() {
+          isLive.value = !isLive.value;
+          if (isLive.value) {
+            showToast("实时更新已开启", "ok");
+          } else {
+            if (cleanupStream) { cleanupStream(); cleanupStream = null; }
+            showToast("实时更新已暂停", "info");
+          }
+        }
+
+        function sendFollowup() {
+          if (!followupText.value.trim()) return;
+          showToast("追问功能暂未实现", "info");
+          followupText.value = "";
+        }
+
+        async function saveAndClose() {
+          try {
+            await saveSettings({
+              general: {
+                last_symbol: settings.value.symbol,
+                last_timeframe: settings.value.timeframe,
+                last_data_source: settings.value.data_source,
+                analysis_bar_count: settings.value.bar_count,
+              }
+            });
+            showToast("设置已保存", "ok");
+            showSettingsModal.value = false;
+          } catch (e) {
+            showToast("保存失败", "warn");
+          }
+        }
+
+        // ==================== Lifecycle ====================
+        onMounted(async () => {
+          // Init canvas
+          await nextTick();
+          const canvas = klineCanvas.value;
+          if (canvas) {
+            ctx = canvas.getContext("2d");
+            resizeCanvas();
+            window.addEventListener("resize", resizeCanvas);
+            chartWrap.value?.addEventListener("mousemove", onMouseMove);
+            chartWrap.value?.addEventListener("mouseleave", onMouseLeave);
+          }
+
+          // Load settings
+          try {
+            const s = await fetchSettings();
+            settings.value.symbol = s.general?.last_symbol || "";
+            settings.value.timeframe = s.general?.last_timeframe || "";
+            settings.value.data_source = s.general?.last_data_source || "";
+            settings.value.bar_count = s.general?.analysis_bar_count || 80;
+          } catch (e) { console.error("Failed to load settings:", e); }
+
+          // Load initial data
+          await fetchData();
+
+          // Start SSE stream
+          if (isLive.value) {
+            cleanupStream = createStream((data) => {
+              frame.value = data;
+              drawKline();
+            });
+          }
+        });
+
+        onUnmounted(() => {
+          window.removeEventListener("resize", resizeCanvas);
+          chartWrap.value?.removeEventListener("mousemove", onMouseMove);
+          chartWrap.value?.removeEventListener("mouseleave", onMouseLeave);
+          if (cleanupStream) cleanupStream();
+        });
+
+        return {
+          klineCanvas, chartWrap, priceAxis, timeAxis, crosshair, crossV, crossH, tooltip,
+          frame, analyzing, decision, reasoningText, appState, aiView, isLive, waitForClose,
+          flowStep, streamMessages, followupText, showSettingsModal, settings,
+          toastMsg, toastType, toastShow,
+          barCount, lastClose, lastEma20, decisionPillClass,
+          dataSourceStatus, snapshotStatus, stage1Status, stage2Status,
+          statusText, tokenPct, tokenText, rawJson,
+          showToast, setState, fetchData, submitAnalysis, toggleLive, sendFollowup, saveAndClose,
+        };
+      }
+    }).mount("#app");
+  </script>
 </body>
 </html>
