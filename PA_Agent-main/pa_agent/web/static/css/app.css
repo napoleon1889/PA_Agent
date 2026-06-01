@@ -13,11 +13,6 @@ body {
     font-weight: 500;
 }
 
-.chart-container {
-    width: 100%;
-    height: calc(100vh - 40px);
-}
-
 .layout {
     display: flex;
     height: calc(100vh - 40px);
@@ -25,6 +20,7 @@ body {
 .chart-container {
     flex: 1;
     min-width: 0;
+    position: relative;
 }
 .sidebar {
     width: 260px;

@@ -125,8 +125,12 @@
                 }
 
                 onMounted(async () => {
+                    // Wait one tick so the DOM layout is stable before creating the chart
+                    await new Promise(r => requestAnimationFrame(r));
+
                     chart = createChart(chartContainer.value);
                     window.addEventListener("resize", chart.resize);
+                    chart.resize();
 
                     try {
                         const data = await fetchSnapshot();

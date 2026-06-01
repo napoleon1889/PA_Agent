@@ -1,5 +1,8 @@
 export function createChart(container) {
+    const width = container.clientWidth || 800;
+    const height = container.clientHeight || 600;
     const chart = LightweightCharts.createChart(container, {
+        width, height,
         layout: { background: { color: "#0d1117" }, textColor: "#e6edf3" },
         grid: { vertLines: { color: "#21262d" }, horzLines: { color: "#21262d" } },
         crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
