@@ -6,12 +6,18 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from pa_agent.web.api import data as data_api
+from pa_agent.web.service.data_service import DataService
+
 STATIC_DIR: Path = Path(__file__).parent / "static"
 
 
-def create_app() -> FastAPI:
+def create_app(data_service: DataService | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
     app = FastAPI(title="PA Agent Web", version="1.0.0")
+    app.state.data_service = data_service
+
+    app.include_router(data_api.router)
 
     # Mount static files
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
