@@ -11,7 +11,7 @@ router = APIRouter(prefix="/api/data")
 @router.get("/snapshot")
 async def get_snapshot(request: Request) -> dict:
     """Return the current K-line snapshot."""
-    service: DataService = request.app.state.data_service
+    service: DataService | None = request.app.state.data_service
     if service is None:
         raise HTTPException(status_code=503, detail="Data service not initialized")
     snapshot = service.get_snapshot()

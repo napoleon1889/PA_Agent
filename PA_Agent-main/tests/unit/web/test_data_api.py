@@ -41,9 +41,10 @@ class TestDataApi:
     @patch("pa_agent.web.service.data_service.build_live_frame")
     def test_snapshot_returns_frame(self, mock_build: MagicMock) -> None:
         """GET /api/data/snapshot returns the current K-line frame."""
-        mock_build.return_value = _mock_frame()
+        frame = _mock_frame()
+        mock_build.return_value = frame
         mock_source = MagicMock()
-        mock_source.latest_snapshot.return_value = _mock_frame().bars
+        mock_source.latest_snapshot.return_value = frame.bars
 
         svc = DataService(mock_source, symbol="TEST", timeframe="1m")
         app = create_app(data_service=svc)
@@ -62,6 +63,14 @@ class TestDataApi:
         mock_source.latest_snapshot.return_value = []
         svc = DataService(mock_source, symbol="TEST", timeframe="1m")
         app = create_app(data_service=svc)
+        client = TestClient(app)
+
+        response = client.get("/api/data/snapshot")
+        assert response.status_code == 503
+
+    def test_snapshot_503_when_service_uninitialized(self) -> None:
+        """GET /api/data/snapshot returns 503 when the data service is not set."""
+        app = create_app(data_service=None)
         client = TestClient(app)
 
         response = client.get("/api/data/snapshot")
