@@ -17,3 +17,65 @@ body {
     width: 100%;
     height: calc(100vh - 40px);
 }
+
+.layout {
+    display: flex;
+    height: calc(100vh - 40px);
+}
+.chart-container {
+    flex: 1;
+    min-width: 0;
+}
+.sidebar {
+    width: 260px;
+    border-left: 1px solid #30363d;
+    padding: 12px;
+    overflow-y: auto;
+}
+.panel {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 12px;
+    margin-bottom: 12px;
+}
+.panel h3 {
+    margin: 0 0 8px;
+    font-size: 14px;
+    color: #8b949e;
+}
+.panel label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 12px;
+}
+.panel input {
+    width: 100%;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    color: #e6edf3;
+    padding: 4px 8px;
+    border-radius: 4px;
+    box-sizing: border-box;
+}
+.panel button {
+    width: 100%;
+    background: #238636;
+    color: white;
+    border: none;
+    padding: 8px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.panel button:disabled {
+    background: #484f58;
+    cursor: not-allowed;
+}
+.decision .long { color: #00d084; }
+.decision .short { color: #ff4757; }
+.reasoning {
+    font-size: 12px;
+    color: #8b949e;
+    white-space: pre-wrap;
+    margin-bottom: 8px;
+}
