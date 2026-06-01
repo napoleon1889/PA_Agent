@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -12,7 +13,7 @@ from pa_agent.web.service.data_service import DataService
 router = APIRouter(prefix="/api/stream")
 
 
-async def _event_stream(data_service: DataService) -> None:
+async def _event_stream(data_service: DataService) -> AsyncIterator[str]:
     """Yield SSE events with kline_frame data every second."""
     while True:
         snapshot = data_service.get_snapshot()
