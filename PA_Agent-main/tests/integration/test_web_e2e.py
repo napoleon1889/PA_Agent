@@ -43,17 +43,15 @@ def _make_frame() -> KlineFrame:
 
 
 async def _finite_kline_stream(data_service: DataService) -> AsyncIterator[str]:
-    """Finite SSE generator for /api/stream tests."""
+    """Finite SSE generator used to test /api/stream without hanging.
+
+    The production _event_stream contains an infinite ``while True`` loop.
+    TestClient cannot reliably cancel it, so we substitute a finite
+    generator that yields one event and then exits cleanly.
+    """
     snapshot = data_service.get_snapshot()
     if snapshot:
         yield f"event: kline_frame\ndata: {json.dumps(snapshot)}\n\n"
-
-
-async def _finite_analysis_stream(
-    service: AnalysisService, req: Any
-) -> AsyncIterator[str]:
-    """Finite SSE generator for /api/analysis/submit tests."""
-    yield "event: stage1_reasoning\ndata: {\"event\":\"stage1_reasoning\",\"text\":\"ok\"}\n\n"
 
 
 class TestWebE2E:
@@ -91,7 +89,8 @@ class TestWebE2E:
         assert data["bars"][0]["close"] == 102.0
         assert "indicators" in data
 
-        # 4. SSE stream — replace infinite loop with finite generator
+        # 4. SSE stream — use a finite generator so TestClient can consume
+        #    the response without hanging on the production infinite loop.
         with patch("pa_agent.web.api.stream._event_stream", _finite_kline_stream):
             r = client.get("/api/stream")
             assert r.status_code == 200
@@ -111,9 +110,9 @@ class TestWebE2E:
         r = client.get("/api/settings")
         assert r.json()["general"]["analysis_bar_count"] == 120
 
-        # 7. Analysis submit — replace infinite loop with finite generator
-        with patch("pa_agent.web.api.analysis._event_stream", _finite_analysis_stream):
-            r = client.post("/api/analysis/submit", json={"bar_count": 80, "stance": "balanced"})
-            assert r.status_code == 200
-            assert "text/event-stream" in r.headers["content-type"]
-            assert "event: stage1_reasoning" in r.text
+        # 7. Analysis submit — AnalysisService.submit is finite (yields 5 events)
+        #    so the endpoint completes naturally without any patches.
+        r = client.post("/api/analysis/submit", json={"bar_count": 80, "stance": "balanced"})
+        assert r.status_code == 200
+        assert "text/event-stream" in r.headers["content-type"]
+        assert "event: stage1_reasoning" in r.text
