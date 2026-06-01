@@ -1,25 +1,62 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PA Agent Web UI</title>
-    <link rel="stylesheet" href="/static/css/app.css">
+    <title>PA Agent Web</title>
     <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+    <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
     <div id="app">
-        <h1>{{ message }}</h1>
+        <header class="top-bar">PA Agent Web — {{ frame?.symbol }} {{ frame?.timeframe }}</header>
+        <main>
+            <div ref="chartContainer" class="chart-container"></div>
+        </main>
     </div>
-    <script>
-        const { createApp } = Vue;
+    <script type="module">
+        import { createChart } from "/static/js/chart.js";
+        import { createStream } from "/static/js/stream.js";
+        import { fetchSnapshot } from "/static/js/api.js";
+
+        const { createApp, ref, onMounted, onUnmounted } = Vue;
+
         createApp({
-            data() {
-                return {
-                    message: 'Hello from PA Agent Web UI'
-                };
+            setup() {
+                const frame = ref(null);
+                const chartContainer = ref(null);
+                let chart = null;
+                let cleanupStream = null;
+
+                onMounted(async () => {
+                    chart = createChart(chartContainer.value);
+                    window.addEventListener("resize", chart.resize);
+
+                    // Initial load
+                    try {
+                        const data = await fetchSnapshot();
+                        frame.value = data;
+                        chart.update(data);
+                    } catch (e) {
+                        console.error("Failed to load snapshot:", e);
+                    }
+
+                    // Real-time stream
+                    cleanupStream = createStream((data) => {
+                        frame.value = data;
+                        chart.update(data);
+                    });
+                });
+
+                onUnmounted(() => {
+                    if (cleanupStream) cleanupStream();
+                    window.removeEventListener("resize", chart.resize);
+                });
+
+                return { frame, chartContainer };
             }
-        }).mount('#app');
+        }).mount("#app");
     </script>
 </body>
 </html>
