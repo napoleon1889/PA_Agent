@@ -1,21 +1,180 @@
-"""Service layer for AI analysis."""
+"""Service layer for AI analysis — bridges sync TwoStageOrchestrator to async SSE."""
 from __future__ import annotations
 
 import asyncio
-from typing import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import TYPE_CHECKING
+
+from pa_agent.util.threading import CancelToken, OrchestratorEvent
+
+if TYPE_CHECKING:
+    from pa_agent.orchestrator.two_stage import TwoStageOrchestrator
+    from pa_agent.web.service.data_service import DataService
 
 
 class AnalysisService:
-    """Placeholder for AI analysis orchestration.
+    """Bridges the synchronous TwoStageOrchestrator to async SSE events."""
 
-    Will be wired to TwoStageOrchestrator in a later task.
-    """
-
-    def __init__(self, orchestrator: object | None = None) -> None:
+    def __init__(
+        self,
+        orchestrator: "TwoStageOrchestrator" | None = None,
+        data_service: "DataService" | None = None,
+    ) -> None:
         self._orch = orchestrator
+        self._data_service = data_service
 
-    async def submit(self, bar_count: int, stance: str) -> AsyncIterator[dict]:
-        """Yield mock analysis events."""
+    async def submit(
+        self,
+        bar_count: int,
+        stance: str,
+        *,
+        cancel_check_interval: float = 0.5,
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+    ) -> AsyncIterator[dict]:
+        """Yield SSE-compatible events from the two-stage analysis pipeline.
+
+        If *orchestrator* is None, falls back to mock events (for testing without
+        a real AI backend).
+        """
+        if self._orch is None:
+            async for ev in self._mock_submit(bar_count, stance):
+                yield ev
+            return
+
+        if self._data_service is None:
+            yield {"event": "error", "message": "Data service not configured"}
+            return
+
+        frame = self._data_service.get_frame(bar_count)
+        if frame is None:
+            yield {"event": "error", "message": "Data not ready — no KlineFrame available"}
+            return
+
+        event_queue: asyncio.Queue[dict | None] = asyncio.Queue()
+        cancel_token = CancelToken()
+        loop = asyncio.get_running_loop()
+
+        # Start cancel watcher
+        watcher_task = asyncio.create_task(
+            self._cancel_watcher(cancel_token, is_disconnected, cancel_check_interval)
+        )
+
+        # Run orchestrator in executor
+        executor_task = loop.run_in_executor(
+            None,
+            self._run_sync,
+            frame,
+            cancel_token,
+            event_queue,
+            loop,
+            bar_count,
+            stance,
+        )
+
+        try:
+            while True:
+                event = await event_queue.get()
+                if event is None:
+                    break
+                yield event
+        finally:
+            cancel_token.set()
+            watcher_task.cancel()
+            try:
+                await watcher_task
+            except asyncio.CancelledError:
+                pass
+            if not executor_task.done():
+                executor_task.cancel()
+            try:
+                await executor_task
+            except asyncio.CancelledError:
+                pass
+
+    # ── Internal helpers ──────────────────────────────────────────────────────
+
+    async def _cancel_watcher(
+        self,
+        cancel_token: CancelToken,
+        is_disconnected: Callable[[], Awaitable[bool]] | None,
+        interval: float,
+    ) -> None:
+        """Periodically check if the client disconnected; if so, signal cancellation."""
+        try:
+            while True:
+                await asyncio.sleep(interval)
+                if cancel_token.is_set():
+                    return
+                if is_disconnected is not None and await is_disconnected():
+                    cancel_token.set()
+                    return
+        except asyncio.CancelledError:
+            return
+
+    def _run_sync(
+        self,
+        frame: "pa_agent.data.base.KlineFrame",
+        cancel_token: CancelToken,
+        event_queue: asyncio.Queue,
+        loop: asyncio.AbstractEventLoop,
+        bar_count: int,
+        stance: str,
+    ) -> None:
+        """Run orchestrator.submit() in a thread and push events to the async queue."""
+
+        def _put(item: dict) -> None:
+            loop.call_soon_threadsafe(event_queue.put_nowait, item)
+
+        def _on_event(ev: OrchestratorEvent) -> None:
+            _put({"event": ev.name})
+
+        def _on_s1_reasoning(text: str) -> None:
+            _put({"event": "stage1_reasoning", "text": text})
+
+        def _on_s1_content(text: str) -> None:
+            _put({"event": "stage1_content", "text": text})
+
+        def _on_s2_reasoning(text: str) -> None:
+            _put({"event": "stage2_reasoning", "text": text})
+
+        def _on_s2_content(text: str) -> None:
+            _put({"event": "stage2_content", "text": text})
+
+        try:
+            record = self._orch.submit(
+                frame=frame,
+                cancel_token=cancel_token,
+                on_event=_on_event,
+                on_stage1_reasoning=_on_s1_reasoning,
+                on_stage1_content=_on_s1_content,
+                on_stage2_reasoning=_on_s2_reasoning,
+                on_stage2_content=_on_s2_content,
+            )
+        except Exception as exc:
+            _put({"event": "error", "type": "unexpected", "message": str(exc)})
+            _put(None)
+            return
+
+        # Push final results or error details after submit returns
+        if record.exception:
+            exc_dict = record.exception
+            if isinstance(exc_dict, dict):
+                _put({"event": "error", **exc_dict})
+            else:
+                _put({"event": "error", "message": str(exc_dict)})
+        else:
+            if record.stage1_diagnosis:
+                _put({"event": "stage1_result", **record.stage1_diagnosis})
+            if record.stage2_decision:
+                _put({"event": "stage2_decision", **record.stage2_decision})
+
+        _put({"event": "done"})
+        _put(None)
+
+    # ── Mock fallback (preserved for testing) ─────────────────────────────────
+
+    async def _mock_submit(self, bar_count: int, stance: str) -> AsyncIterator[dict]:
+        """Yield mock analysis events when no real orchestrator is wired."""
         yield {"event": "stage1_reasoning", "text": "Analyzing market structure..."}
         await asyncio.sleep(0.1)
         yield {
