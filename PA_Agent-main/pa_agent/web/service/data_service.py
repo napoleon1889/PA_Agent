@@ -1,7 +1,7 @@
 """Service layer for data access."""
 from __future__ import annotations
 
-from pa_agent.data.base import DataSource
+from pa_agent.data.base import DataSource, KlineFrame
 from pa_agent.data.snapshot import build_live_frame
 
 
@@ -13,12 +13,19 @@ class DataService:
         self._symbol = symbol
         self._timeframe = timeframe
 
-    def get_snapshot(self, n: int = 80) -> dict | None:
-        """Return the latest *n* bars as a JSON-friendly dict, or None if unavailable."""
+    def get_frame(self, n: int = 80) -> KlineFrame | None:
+        """Return the latest *n* bars as a KlineFrame, or None if unavailable."""
         bars = self._source.latest_snapshot(n)
         if not bars:
             return None
         frame = build_live_frame(bars, n, self._symbol, self._timeframe)
+        if frame is None:
+            return None
+        return frame
+
+    def get_snapshot(self, n: int = 80) -> dict | None:
+        """Return the latest *n* bars as a JSON-friendly dict, or None if unavailable."""
+        frame = self.get_frame(n)
         if frame is None:
             return None
         return {
