@@ -1,7 +1,9 @@
 """End-to-end test: start web server, exercise all HTTP endpoints."""
 from __future__ import annotations
 
-from typing import AsyncIterator
+import json
+from collections.abc import AsyncIterator
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -13,6 +15,7 @@ from pa_agent.web.service.analysis_service import AnalysisService
 
 
 def _make_frame() -> KlineFrame:
+    """Return a minimal KlineFrame for mocking."""
     bars = (
         KlineBar(
             seq=1,
@@ -39,22 +42,30 @@ def _make_frame() -> KlineFrame:
     )
 
 
+async def _finite_kline_stream(data_service: DataService) -> AsyncIterator[str]:
+    """Finite SSE generator for /api/stream tests."""
+    snapshot = data_service.get_snapshot()
+    if snapshot:
+        yield f"event: kline_frame\ndata: {json.dumps(snapshot)}\n\n"
+
+
+async def _finite_analysis_stream(
+    service: AnalysisService, req: Any
+) -> AsyncIterator[str]:
+    """Finite SSE generator for /api/analysis/submit tests."""
+    yield "event: stage1_reasoning\ndata: {\"event\":\"stage1_reasoning\",\"text\":\"ok\"}\n\n"
+
+
 class TestWebE2E:
+    """End-to-end tests for the web UI module."""
+
     @patch("pa_agent.web.service.data_service.build_live_frame")
-    @patch("pa_agent.web.api.stream._event_stream")
-    def test_full_flow(
-        self, mock_stream: MagicMock, mock_build: MagicMock
-    ) -> None:
+    def test_full_flow(self, mock_build: MagicMock) -> None:
         """Exercise every web endpoint in a single flow."""
         frame = _make_frame()
         mock_build.return_value = frame
         mock_source = MagicMock()
         mock_source.latest_snapshot.return_value = frame.bars
-
-        async def _finite_stream(_svc: DataService) -> AsyncIterator[str]:
-            yield "event: kline_frame\ndata: {}\n\n"
-
-        mock_stream.side_effect = _finite_stream
 
         data_svc = DataService(mock_source, symbol="TEST", timeframe="1m")
         analysis_svc = AnalysisService(orchestrator=None)
@@ -80,10 +91,12 @@ class TestWebE2E:
         assert data["bars"][0]["close"] == 102.0
         assert "indicators" in data
 
-        # 4. SSE stream
-        r = client.get("/api/stream")
-        assert r.status_code == 200
-        assert "text/event-stream" in r.headers["content-type"]
+        # 4. SSE stream — replace infinite loop with finite generator
+        with patch("pa_agent.web.api.stream._event_stream", _finite_kline_stream):
+            r = client.get("/api/stream")
+            assert r.status_code == 200
+            assert "text/event-stream" in r.headers["content-type"]
+            assert "event: kline_frame" in r.text
 
         # 5. Settings GET
         r = client.get("/api/settings")
@@ -91,12 +104,16 @@ class TestWebE2E:
         assert "general" in r.json()
         assert "provider" in r.json()
 
-        # 6. Settings POST
+        # 6. Settings POST — update then verify persistence
         r = client.post("/api/settings", json={"general": {"analysis_bar_count": 120}})
         assert r.status_code == 200
         assert r.json()["status"] == "ok"
+        r = client.get("/api/settings")
+        assert r.json()["general"]["analysis_bar_count"] == 120
 
-        # 7. Analysis submit
-        r = client.post("/api/analysis/submit", json={"bar_count": 80, "stance": "balanced"})
-        assert r.status_code == 200
-        assert "text/event-stream" in r.headers["content-type"]
+        # 7. Analysis submit — replace infinite loop with finite generator
+        with patch("pa_agent.web.api.analysis._event_stream", _finite_analysis_stream):
+            r = client.post("/api/analysis/submit", json={"bar_count": 80, "stance": "balanced"})
+            assert r.status_code == 200
+            assert "text/event-stream" in r.headers["content-type"]
+            assert "event: stage1_reasoning" in r.text
