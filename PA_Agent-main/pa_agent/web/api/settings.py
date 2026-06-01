@@ -34,15 +34,11 @@ async def get_settings() -> dict:
 
 @router.post("")
 async def update_settings(payload: dict) -> dict:
-    """Update general settings."""
+    """Update general settings (provider changes are not supported via this endpoint)."""
     settings = load_settings()
     if "general" in payload:
         for key, value in payload["general"].items():
             if hasattr(settings.general, key):
                 setattr(settings.general, key, value)
-    if "provider" in payload:
-        for key, value in payload["provider"].items():
-            if hasattr(settings.provider, key):
-                setattr(settings.provider, key, value)
     save_settings(settings)
     return {"status": "ok"}
