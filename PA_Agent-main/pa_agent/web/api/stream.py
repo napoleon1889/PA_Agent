@@ -1,0 +1,33 @@
+"""SSE streaming endpoint for real-time data."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+
+from pa_agent.web.service.data_service import DataService
+
+router = APIRouter(prefix="/api/stream")
+
+
+async def _event_stream(data_service: DataService) -> None:
+    """Yield SSE events with kline_frame data every second."""
+    while True:
+        snapshot = data_service.get_snapshot()
+        if snapshot:
+            yield f"event: kline_frame\ndata: {json.dumps(snapshot)}\n\n"
+        await asyncio.sleep(1.0)
+
+
+@router.get("")
+async def stream(request: Request) -> StreamingResponse:
+    """SSE endpoint that streams K-line frames."""
+    service: DataService | None = request.app.state.data_service
+    if service is None:
+        raise HTTPException(status_code=503, detail="Data service not initialized")
+    return StreamingResponse(
+        _event_stream(service),
+        media_type="text/event-stream",
+    )
