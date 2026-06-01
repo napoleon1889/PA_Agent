@@ -20,14 +20,6 @@ class SubmitRequest(BaseModel):
     stance: str = "balanced"
 
 
-async def _event_stream(
-    service: AnalysisService, req: SubmitRequest
-) -> AsyncIterator[str]:
-    """Yield SSE events from the analysis service."""
-    async for event in service.submit(req.bar_count, req.stance):
-        yield f"event: {event['event']}\ndata: {json.dumps(event)}\n\n"
-
-
 @router.post("/submit")
 async def submit(request: Request, req: SubmitRequest) -> StreamingResponse:
     """Submit an analysis request and receive results via SSE."""
@@ -38,7 +30,16 @@ async def submit(request: Request, req: SubmitRequest) -> StreamingResponse:
         raise HTTPException(
             status_code=503, detail="Analysis service not initialized"
         )
+
+    async def _event_stream() -> AsyncIterator[str]:
+        async for event in service.submit(
+            req.bar_count,
+            req.stance,
+            is_disconnected=request.is_disconnected,
+        ):
+            yield f"event: {event['event']}\ndata: {json.dumps(event)}\n\n"
+
     return StreamingResponse(
-        _event_stream(service, req),
+        _event_stream(),
         media_type="text/event-stream",
     )
