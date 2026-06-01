@@ -10,35 +10,63 @@ router = APIRouter(prefix="/api/settings")
 
 @router.get("")
 async def get_settings() -> dict:
-    """Return current settings (sensitive fields like api_key are masked)."""
+    """Return current settings (api_key / rqdata_license_key are masked)."""
     settings = load_settings()
+    g = settings.general
+    p = settings.provider
     return {
         "provider": {
-            "model": settings.provider.model,
-            "base_url": settings.provider.base_url,
-            "thinking": settings.provider.thinking,
-            "reasoning_effort": settings.provider.reasoning_effort,
-            "context_window": settings.provider.context_window,
+            "model": p.model,
+            "base_url": p.base_url,
+            "api_key": "***" if p.api_key else "",
+            "thinking": p.thinking,
+            "reasoning_effort": p.reasoning_effort,
+            "context_window": p.context_window,
         },
         "general": {
-            "analysis_bar_count": settings.general.analysis_bar_count,
-            "refresh_interval_ms": settings.general.refresh_interval_ms,
-            "last_data_source": settings.general.last_data_source,
-            "last_symbol": settings.general.last_symbol,
-            "last_timeframe": settings.general.last_timeframe,
-            "decision_stance": settings.general.decision_stance,
-            "context_warning_threshold_pct": settings.general.context_warning_threshold_pct,
+            "analysis_bar_count": g.analysis_bar_count,
+            "refresh_interval_ms": g.refresh_interval_ms,
+            "context_warning_threshold_pct": g.context_warning_threshold_pct,
+            "last_data_source": g.last_data_source,
+            "last_symbol": g.last_symbol,
+            "last_timeframe": g.last_timeframe,
+            "decision_stance": g.decision_stance,
+            "rqdata_license_key": "***" if g.rqdata_license_key else "",
+            "auto_resume_chart_after_analysis": g.auto_resume_chart_after_analysis,
+            "stream_pane_font_pt": g.stream_pane_font_pt,
+            "chart_seq_label_font_pt": g.chart_seq_label_font_pt,
+            "incremental_max_new_bars": g.incremental_max_new_bars,
+            "decision_flow_auto_play": g.decision_flow_auto_play,
+            "decision_flow_play_seconds": g.decision_flow_play_seconds,
+            "decision_flow_default_zoom_pct": g.decision_flow_default_zoom_pct,
         },
     }
 
 
 @router.post("")
 async def update_settings(payload: dict) -> dict:
-    """Update general settings (provider changes are not supported via this endpoint)."""
+    """Update general and provider settings.
+
+    provider.api_key and general.rqdata_license_key accept "***"
+    as a sentinel meaning "keep existing value".
+    """
     settings = load_settings()
+
     if "general" in payload:
         for key, value in payload["general"].items():
-            if hasattr(settings.general, key):
-                setattr(settings.general, key, value)
+            if not hasattr(settings.general, key):
+                continue
+            if key in ("rqdata_license_key",) and value == "***":
+                continue
+            setattr(settings.general, key, value)
+
+    if "provider" in payload:
+        for key, value in payload["provider"].items():
+            if not hasattr(settings.provider, key):
+                continue
+            if key == "api_key" and value == "***":
+                continue
+            setattr(settings.provider, key, value)
+
     save_settings(settings)
     return {"status": "ok"}

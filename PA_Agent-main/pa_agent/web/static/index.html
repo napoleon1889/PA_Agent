@@ -60,15 +60,15 @@
         <div class="tool-group">
           <div class="field">
             <label>数据来源</label>
-            <div class="select-like"><input v-model="settings.data_source" placeholder="rqdata" /></div>
+            <div class="select-like"><input v-model="settings.last_data_source" placeholder="rqdata" /></div>
           </div>
           <div class="field">
             <label>品种</label>
-            <div class="select-like symbol"><input v-model="settings.symbol" placeholder="SA2609" /></div>
+            <div class="select-like symbol"><input v-model="settings.last_symbol" placeholder="SA2609" /></div>
           </div>
           <div class="field">
             <label>周期</label>
-            <div class="select-like"><input v-model="settings.timeframe" placeholder="1h" /></div>
+            <div class="select-like"><input v-model="settings.last_timeframe" placeholder="1h" /></div>
           </div>
           <button class="button secondary" type="button" @click="fetchData">获取数据</button>
         </div>
@@ -237,15 +237,85 @@
 
     <!-- Settings Modal -->
     <div v-if="showSettingsModal" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:10000;display:grid;place-items:center;" @click.self="showSettingsModal=false">
-      <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:20px;width:400px;max-width:90vw;">
-        <h3 style="margin-bottom:16px;font-size:15px;">设置</h3>
-        <div style="display:grid;gap:12px;margin-bottom:16px;">
-          <div class="field"><label>品种</label><div class="select-like symbol"><input v-model="settings.symbol" /></div></div>
-          <div class="field"><label>周期</label><div class="select-like"><input v-model="settings.timeframe" /></div></div>
-          <div class="field"><label>数据源</label><div class="select-like"><input v-model="settings.data_source" /></div></div>
-          <div class="field"><label>分析K线数</label><div class="select-like"><input v-model.number="settings.bar_count" type="number" /></div></div>
+      <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:20px;width:560px;max-width:95vw;max-height:90vh;display:flex;flex-direction:column;">
+        <h3 style="margin-bottom:16px;font-size:15px;flex-shrink:0;">设置</h3>
+        <div style="overflow:auto;flex:1;min-height:0;display:grid;gap:16px;padding-right:4px;">
+
+          <!-- AI 提供商 -->
+          <div style="border:1px solid var(--border);border-radius:8px;padding:12px;background:var(--surface-1);">
+            <h4 style="font-size:13px;margin-bottom:10px;color:var(--accent-3);">AI 提供商</h4>
+            <div style="display:grid;gap:10px;">
+              <div class="field"><label>模型</label><div class="select-like symbol"><input v-model="settings.provider_model" /></div></div>
+              <div class="field"><label>Base URL</label><div class="select-like symbol"><input v-model="settings.provider_base_url" /></div></div>
+              <div class="field"><label>API Key</label>
+                <div style="display:flex;gap:6px;">
+                  <div class="select-like" style="flex:1;"><input :type="showApiKey?'text':'password'" v-model="settings.provider_api_key" placeholder="*** 表示不修改" /></div>
+                  <button class="button secondary" type="button" style="min-width:52px;padding:0 8px;" @click="showApiKey=!showApiKey">{{ showApiKey?'隐藏':'显示' }}</button>
+                </div>
+              </div>
+              <div class="field" style="align-items:center;"><label style="margin:0;">启用 Thinking</label><span class="checkbox" :class="{checked: settings.provider_thinking}" @click="settings.provider_thinking=!settings.provider_thinking"></span></div>
+              <div class="field"><label>Reasoning Effort</label>
+                <select v-model="settings.provider_reasoning_effort" style="height:34px;padding:0 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font-size:12px;">
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                  <option value="max">max</option>
+                </select>
+              </div>
+              <div class="field"><label>Context Window</label><div class="select-like"><input v-model.number="settings.provider_context_window" type="number" min="1000" max="2000000" step="1000" /></div></div>
+            </div>
+          </div>
+
+          <!-- 通用设置 -->
+          <div style="border:1px solid var(--border);border-radius:8px;padding:12px;background:var(--surface-1);">
+            <h4 style="font-size:13px;margin-bottom:10px;color:var(--accent-3);">通用设置</h4>
+            <div style="display:grid;gap:10px;">
+              <div class="field"><label>分析 K 线数</label><div class="select-like"><input v-model.number="settings.analysis_bar_count" type="number" min="2" max="5000" /></div></div>
+              <div class="field"><label>刷新间隔 (ms)</label><div class="select-like"><input v-model.number="settings.refresh_interval_ms" type="number" min="100" max="10000" /></div></div>
+              <div class="field" style="align-items:center;"><label style="margin:0;">分析后自动恢复图表</label><span class="checkbox" :class="{checked: settings.auto_resume_chart_after_analysis}" @click="settings.auto_resume_chart_after_analysis=!settings.auto_resume_chart_after_analysis"></span></div>
+              <div class="field"><label>上下文警告阈值 (%)</label><div class="select-like"><input v-model.number="settings.context_warning_threshold_pct" type="number" min="1" max="100" /></div></div>
+              <div class="field"><label>流式面板字体 (pt)</label><div class="select-like"><input v-model.number="settings.stream_pane_font_pt" type="number" min="8" max="28" /></div></div>
+              <div class="field"><label>图表序号字体 (pt)</label><div class="select-like"><input v-model.number="settings.chart_seq_label_font_pt" type="number" min="6" max="24" /></div></div>
+              <div class="field"><label>增量最大新 K 线数</label><div class="select-like"><input v-model.number="settings.incremental_max_new_bars" type="number" min="0" max="500" /></div></div>
+              <div class="field"><label>决策立场</label>
+                <select v-model="settings.decision_stance" style="height:34px;padding:0 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font-size:12px;">
+                  <option value="conservative">保守 (conservative)</option>
+                  <option value="balanced">均衡 (balanced)</option>
+                  <option value="aggressive">激进 (aggressive)</option>
+                  <option value="extreme_aggressive">极端激进 (extreme_aggressive)</option>
+                </select>
+              </div>
+              <div class="field"><label>RQData License Key</label>
+                <div style="display:flex;gap:6px;">
+                  <div class="select-like" style="flex:1;"><input :type="showRqKey?'text':'password'" v-model="settings.rqdata_license_key" placeholder="*** 表示不修改" /></div>
+                  <button class="button secondary" type="button" style="min-width:52px;padding:0 8px;" @click="showRqKey=!showRqKey">{{ showRqKey?'隐藏':'显示' }}</button>
+                </div>
+              </div>
+              <div class="field" style="align-items:center;"><label style="margin:0;">决策流自动播放</label><span class="checkbox" :class="{checked: settings.decision_flow_auto_play}" @click="settings.decision_flow_auto_play=!settings.decision_flow_auto_play"></span></div>
+              <div class="field"><label>决策流播放秒数</label><div class="select-like"><input v-model.number="settings.decision_flow_play_seconds" type="number" min="3" max="120" /></div></div>
+              <div class="field"><label>决策流默认缩放 (%)</label><div class="select-like"><input v-model.number="settings.decision_flow_default_zoom_pct" type="number" min="10" /></div></div>
+            </div>
+          </div>
+
+          <!-- 数据源 -->
+          <div style="border:1px solid var(--border);border-radius:8px;padding:12px;background:var(--surface-1);">
+            <h4 style="font-size:13px;margin-bottom:10px;color:var(--accent-3);">数据源</h4>
+            <div style="display:grid;gap:10px;">
+              <div class="field"><label>品种</label><div class="select-like symbol"><input v-model="settings.last_symbol" /></div></div>
+              <div class="field"><label>周期</label><div class="select-like"><input v-model="settings.last_timeframe" /></div></div>
+              <div class="field"><label>数据源</label>
+                <select v-model="settings.last_data_source" style="height:34px;padding:0 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font-size:12px;">
+                  <option value="mt5">MT5</option>
+                  <option value="rqdata">RQData</option>
+                  <option value="tradingview">TradingView</option>
+                  <option value="akshare">AKShare</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
         </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <div style="display:flex;gap:8px;justify-content:flex-end;padding-top:12px;border-top:1px solid var(--border);margin-top:12px;flex-shrink:0;">
           <button class="button secondary" @click="showSettingsModal=false">取消</button>
           <button class="button primary" @click="saveAndClose">保存</button>
         </div>
@@ -286,7 +356,34 @@
         const streamMessages = ref([]);
         const followupText = ref("");
         const showSettingsModal = ref(false);
-        const settings = ref({ symbol: "", timeframe: "", data_source: "", bar_count: 80 });
+        const showApiKey = ref(false);
+        const showRqKey = ref(false);
+        const settings = ref({
+          // provider
+          provider_model: "",
+          provider_base_url: "",
+          provider_api_key: "",
+          provider_thinking: true,
+          provider_reasoning_effort: "max",
+          provider_context_window: 2_000_000,
+          // general
+          analysis_bar_count: 100,
+          refresh_interval_ms: 1000,
+          auto_resume_chart_after_analysis: false,
+          context_warning_threshold_pct: 80,
+          stream_pane_font_pt: 11,
+          chart_seq_label_font_pt: 7,
+          incremental_max_new_bars: 10,
+          decision_stance: "balanced",
+          rqdata_license_key: "",
+          decision_flow_auto_play: true,
+          decision_flow_play_seconds: 50,
+          decision_flow_default_zoom_pct: 500,
+          // data source
+          last_symbol: "",
+          last_timeframe: "",
+          last_data_source: "mt5",
+        });
 
         // Toast
         const toastMsg = ref("");
@@ -313,16 +410,16 @@
           return "amber";
         });
 
-        const dataSourceStatus = computed(() => settings.value.data_source ? `${settings.value.data_source} 已连接` : "未连接");
+        const dataSourceStatus = computed(() => settings.value.last_data_source ? `${settings.value.last_data_source} 已连接` : "未连接");
         const snapshotStatus = computed(() => frame.value ? `${frame.value.bars?.length || 0} 根K线` : "等待数据");
         const stage1Status = computed(() => analyzing.value ? "诊断中..." : (decision.value ? "已完成" : "等待提交"));
         const stage2Status = computed(() => analyzing.value ? "决策中..." : (decision.value ? "已完成" : "等待提交"));
 
         const statusText = computed(() => {
           if (appState.value === "error") return "数据异常 · 请检查配置";
-          if (appState.value === "analyzing") return `AI 分析中 · ${settings.value.symbol} ${settings.value.timeframe}`;
-          if (appState.value === "done") return `分析完成 · ${settings.value.symbol} ${settings.value.timeframe}`;
-          return `等待 · ${settings.value.symbol || '--'} ${settings.value.timeframe || '--'}`;
+          if (appState.value === "analyzing") return `AI 分析中 · ${settings.value.last_symbol} ${settings.value.last_timeframe}`;
+          if (appState.value === "done") return `分析完成 · ${settings.value.last_symbol} ${settings.value.last_timeframe}`;
+          return `等待 · ${settings.value.last_symbol || '--'} ${settings.value.last_timeframe || '--'}`;
         });
 
         const tokenPct = computed(() => 0);
@@ -643,17 +740,38 @@
 
         async function saveAndClose() {
           try {
+            const s = settings.value;
             await saveSettings({
+              provider: {
+                model: s.provider_model,
+                base_url: s.provider_base_url,
+                api_key: s.provider_api_key || "***",
+                thinking: s.provider_thinking,
+                reasoning_effort: s.provider_reasoning_effort,
+                context_window: s.provider_context_window,
+              },
               general: {
-                last_symbol: settings.value.symbol,
-                last_timeframe: settings.value.timeframe,
-                last_data_source: settings.value.data_source,
-                analysis_bar_count: settings.value.bar_count,
+                analysis_bar_count: s.analysis_bar_count,
+                refresh_interval_ms: s.refresh_interval_ms,
+                auto_resume_chart_after_analysis: s.auto_resume_chart_after_analysis,
+                context_warning_threshold_pct: s.context_warning_threshold_pct,
+                stream_pane_font_pt: s.stream_pane_font_pt,
+                chart_seq_label_font_pt: s.chart_seq_label_font_pt,
+                incremental_max_new_bars: s.incremental_max_new_bars,
+                decision_stance: s.decision_stance,
+                rqdata_license_key: s.rqdata_license_key || "***",
+                decision_flow_auto_play: s.decision_flow_auto_play,
+                decision_flow_play_seconds: s.decision_flow_play_seconds,
+                decision_flow_default_zoom_pct: s.decision_flow_default_zoom_pct,
+                last_symbol: s.last_symbol,
+                last_timeframe: s.last_timeframe,
+                last_data_source: s.last_data_source,
               }
             });
             showToast("设置已保存", "ok");
             showSettingsModal.value = false;
           } catch (e) {
+            console.error(e);
             showToast("保存失败", "warn");
           }
         }
@@ -674,10 +792,29 @@
           // Load settings
           try {
             const s = await fetchSettings();
-            settings.value.symbol = s.general?.last_symbol || "";
-            settings.value.timeframe = s.general?.last_timeframe || "";
-            settings.value.data_source = s.general?.last_data_source || "";
-            settings.value.bar_count = s.general?.analysis_bar_count || 80;
+            const g = s.general || {};
+            const p = s.provider || {};
+            settings.value.provider_model = p.model || "";
+            settings.value.provider_base_url = p.base_url || "";
+            settings.value.provider_api_key = p.api_key === "***" ? "" : (p.api_key || "");
+            settings.value.provider_thinking = p.thinking ?? true;
+            settings.value.provider_reasoning_effort = p.reasoning_effort || "max";
+            settings.value.provider_context_window = p.context_window || 2_000_000;
+            settings.value.analysis_bar_count = g.analysis_bar_count ?? 100;
+            settings.value.refresh_interval_ms = g.refresh_interval_ms ?? 1000;
+            settings.value.auto_resume_chart_after_analysis = g.auto_resume_chart_after_analysis ?? false;
+            settings.value.context_warning_threshold_pct = g.context_warning_threshold_pct ?? 80;
+            settings.value.stream_pane_font_pt = g.stream_pane_font_pt ?? 11;
+            settings.value.chart_seq_label_font_pt = g.chart_seq_label_font_pt ?? 7;
+            settings.value.incremental_max_new_bars = g.incremental_max_new_bars ?? 10;
+            settings.value.decision_stance = g.decision_stance || "balanced";
+            settings.value.rqdata_license_key = g.rqdata_license_key === "***" ? "" : (g.rqdata_license_key || "");
+            settings.value.decision_flow_auto_play = g.decision_flow_auto_play ?? true;
+            settings.value.decision_flow_play_seconds = g.decision_flow_play_seconds ?? 50;
+            settings.value.decision_flow_default_zoom_pct = g.decision_flow_default_zoom_pct ?? 500;
+            settings.value.last_symbol = g.last_symbol || "";
+            settings.value.last_timeframe = g.last_timeframe || "";
+            settings.value.last_data_source = g.last_data_source || "mt5";
           } catch (e) { console.error("Failed to load settings:", e); }
 
           // Load initial data
@@ -703,6 +840,7 @@
           klineCanvas, chartWrap, priceAxis, timeAxis, crosshair, crossV, crossH, tooltip,
           frame, analyzing, decision, reasoningText, appState, aiView, isLive, waitForClose,
           flowStep, streamMessages, followupText, showSettingsModal, settings,
+          showApiKey, showRqKey,
           toastMsg, toastType, toastShow,
           barCount, lastClose, lastEma20, decisionPillClass,
           dataSourceStatus, snapshotStatus, stage1Status, stage2Status,

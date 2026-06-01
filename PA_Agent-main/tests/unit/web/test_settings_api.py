@@ -8,7 +8,7 @@ from pa_agent.web.server import create_app
 
 class TestSettingsApi:
     def test_get_settings(self) -> None:
-        """GET /api/settings returns settings without api_key."""
+        """GET /api/settings returns settings with sensitive fields masked."""
         app = create_app()
         client = TestClient(app)
         response = client.get("/api/settings")
@@ -16,7 +16,9 @@ class TestSettingsApi:
         data = response.json()
         assert "provider" in data
         assert "general" in data
-        assert "api_key" not in data["provider"]
+        # api_key is masked (empty or ***)
+        assert data["provider"]["api_key"] in ("", "***")
+        assert "rqdata_license_key" in data["general"]
 
     def test_update_settings(self) -> None:
         """POST /api/settings updates general settings and persists them."""
@@ -42,3 +44,16 @@ class TestSettingsApi:
         data = client.get("/api/settings").json()
         assert "unknown_field_xyz" not in data["general"]
         assert data["general"]["analysis_bar_count"] == 60
+
+    def test_update_provider_settings(self) -> None:
+        """POST /api/settings updates provider settings."""
+        app = create_app()
+        client = TestClient(app)
+        response = client.post(
+            "/api/settings",
+            json={"provider": {"model": "test-model", "thinking": False}},
+        )
+        assert response.status_code == 200
+        data = client.get("/api/settings").json()
+        assert data["provider"]["model"] == "test-model"
+        assert data["provider"]["thinking"] is False

@@ -73,7 +73,8 @@ class TestWebE2E:
         # 1. Root
         r = client.get("/")
         assert r.status_code == 200
-        assert r.json()["message"] == "PA Agent Web UI"
+        assert "text/html" in r.headers["content-type"]
+        assert "<!DOCTYPE html>" in r.text
 
         # 2. Static CSS
         r = client.get("/static/css/app.css")
