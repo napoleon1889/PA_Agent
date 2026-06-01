@@ -103,12 +103,21 @@ class TestWebE2E:
         assert "general" in r.json()
         assert "provider" in r.json()
 
-        # 6. Settings POST — update then verify persistence
-        r = client.post("/api/settings", json={"general": {"analysis_bar_count": 120}})
-        assert r.status_code == 200
-        assert r.json()["status"] == "ok"
-        r = client.get("/api/settings")
-        assert r.json()["general"]["analysis_bar_count"] == 120
+        # 6. Settings POST — verify persistence with a distinct value, then restore
+        original = client.get("/api/settings").json()["general"]["analysis_bar_count"]
+        test_value = 42 if original != 42 else 43
+        try:
+            r = client.post(
+                "/api/settings", json={"general": {"analysis_bar_count": test_value}}
+            )
+            assert r.status_code == 200
+            assert r.json()["status"] == "ok"
+            r = client.get("/api/settings")
+            assert r.json()["general"]["analysis_bar_count"] == test_value
+        finally:
+            client.post(
+                "/api/settings", json={"general": {"analysis_bar_count": original}}
+            )
 
         # 7. Analysis submit — AnalysisService.submit is finite (yields 5 events)
         #    so the endpoint completes naturally without any patches.
