@@ -18,6 +18,8 @@ export function createChart(container) {
         priceScaleId: "", scaleMargins: { top: 0.8, bottom: 0 },
     });
 
+    let first = true;
+
     return {
         update(frame) {
             // bars from backend: index 0 = newest
@@ -32,12 +34,24 @@ export function createChart(container) {
                 value: b.volume,
                 color: b.close >= b.open ? "#00d08480" : "#ff475780",
             }));
-            candleSeries.setData(candleData);
-            volSeries.setData(volData);
-            chart.timeScale().fitContent();
+            if (first) {
+                candleSeries.setData(candleData);
+                volSeries.setData(volData);
+                chart.timeScale().fitContent();
+                first = false;
+            } else {
+                // Incremental update: only push the newest bar
+                const last = candleData[candleData.length - 1];
+                const lastVol = volData[volData.length - 1];
+                candleSeries.update(last);
+                volSeries.update(lastVol);
+            }
         },
         resize() {
             chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+        },
+        destroy() {
+            chart.remove();
         },
     };
 }

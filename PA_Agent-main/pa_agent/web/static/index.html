@@ -52,6 +52,7 @@
                 onUnmounted(() => {
                     if (cleanupStream) cleanupStream();
                     window.removeEventListener("resize", chart.resize);
+                    if (chart) chart.destroy();
                 });
 
                 return { frame, chartContainer };
