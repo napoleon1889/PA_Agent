@@ -698,17 +698,43 @@
                   try {
                     const data = JSON.parse(line.slice(6));
                     rawEvents.push(data);
-                    if (data.event === "stage1_reasoning" || data.event === "stage2_content") {
-                      reasoningText.value += data.text + "\n";
-                    } else if (data.event === "stage1_result") {
-                      streamMessages.value.push({ title: "阶段一 · 市场诊断", text: JSON.stringify(data) });
-                    } else if (data.event === "stage2_decision") {
-                      decision.value = data;
-                      streamMessages.value.push({ title: "阶段二 · 交易决策", text: JSON.stringify(data) });
-                    } else if (data.event === "done") {
+                    const ev = data.event;
+                    // Flow bar state updates
+                    if (ev === "stage1_started") {
+                      flowStep.value = 2;
+                    } else if (ev === "stage1_done") {
+                      flowStep.value = 2;
+                    } else if (ev === "stage2_started") {
+                      flowStep.value = 3;
+                    } else if (ev === "stage2_done") {
+                      flowStep.value = 3;
+                    } else if (ev === "record_saved") {
+                      flowStep.value = 4;
+                    } else if (ev === "stage1_failed" || ev === "stage2_failed") {
+                      setState("error");
+                      analyzing.value = false;
+                      showToast(data.message || "分析阶段失败", "warn");
+                    } else if (ev === "cancelled") {
+                      setState("idle");
+                      analyzing.value = false;
+                      showToast("分析已取消", "info");
+                    } else if (ev === "error") {
+                      setState("error");
+                      analyzing.value = false;
+                      showToast(data.message || "分析出错", "warn");
+                    } else if (ev === "done") {
                       setState("done");
                       analyzing.value = false;
                       showToast("分析完成", "ok");
+                    }
+                    // Reasoning / content text
+                    if (ev === "stage1_reasoning" || ev === "stage1_content" || ev === "stage2_reasoning" || ev === "stage2_content") {
+                      if (data.text) reasoningText.value += data.text + "\n";
+                    } else if (ev === "stage1_result") {
+                      streamMessages.value.push({ title: "阶段一 · 市场诊断", text: JSON.stringify(data) });
+                    } else if (ev === "stage2_decision") {
+                      decision.value = data;
+                      streamMessages.value.push({ title: "阶段二 · 交易决策", text: JSON.stringify(data) });
                     }
                   } catch (err) { console.warn("SSE parse error:", err); }
                 }
