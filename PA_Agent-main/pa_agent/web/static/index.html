@@ -14,7 +14,7 @@
       <header class="app-header">
         <div class="brand">PA Agent</div>
         <div class="brand-subtitle">Trading Terminal · 分析仅供参考，不构成投资建议</div>
-        <span class="pill green">API 已配置</span>
+        <span class="pill green">{{ modelLabel }}</span>
         <span class="pill" style="cursor:pointer;" @click="showSettingsModal=true">设置</span>
       </header>
 
@@ -421,6 +421,11 @@
           if (appState.value === "analyzing") return `AI 分析中 · ${settings.value.last_symbol} ${settings.value.last_timeframe}`;
           if (appState.value === "done") return `分析完成 · ${settings.value.last_symbol} ${settings.value.last_timeframe}`;
           return `等待 · ${settings.value.last_symbol || '--'} ${settings.value.last_timeframe || '--'}`;
+        });
+
+        const modelLabel = computed(() => {
+          const m = settings.value.provider_model;
+          return m ? m : "未配置模型";
         });
 
         const tokenPct = ref(0);
@@ -989,7 +994,7 @@
           toastMsg, toastType, toastShow,
           barCount, lastClose, lastEma20, decisionPillClass,
           dataSourceStatus, snapshotStatus, stage1Status, stage2Status,
-          statusText, tokenPct, tokenText, rawJson,
+          statusText, tokenPct, tokenText, rawJson, modelLabel,
           showToast, setState, fetchData, submitAnalysis, submitIncremental, toggleLive, sendFollowup, saveAndClose,
         };
       }
