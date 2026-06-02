@@ -6,11 +6,15 @@ export async function fetchSnapshot() {
     return res.json();
 }
 
-export async function submitAnalysis(barCount = 80, stance = "balanced") {
+export async function submitAnalysis(barCount = 80, stance = "balanced", incremental = false, incrementalNewBars = null) {
+    const payload = { bar_count: barCount, stance: stance, incremental: incremental };
+    if (incremental && incrementalNewBars != null) {
+        payload.incremental_new_bars = incrementalNewBars;
+    }
     const res = await fetch(`${API_BASE}/api/analysis/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bar_count: barCount, stance: stance }),
+        body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res;

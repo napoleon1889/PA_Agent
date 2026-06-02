@@ -41,7 +41,7 @@ class TestAnalysisServiceMockOrchestrator:
         mock_orch = MagicMock()
         captured_events = []
 
-        def _mock_submit(frame, cancel_token, on_event, on_stage1_reasoning, on_stage1_content, on_stage2_reasoning, on_stage2_content):
+        def _mock_submit(frame, cancel_token, on_event, on_stage1_reasoning, on_stage1_content, on_stage2_reasoning, on_stage2_content, **kwargs):
             on_event(OrchestratorEvent.Stage1Started)
             on_stage1_reasoning("thinking...")
             on_stage1_content("content...")

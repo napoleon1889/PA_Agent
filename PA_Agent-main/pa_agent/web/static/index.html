@@ -80,7 +80,7 @@
           <button class="button primary" type="button" @click="submitAnalysis" :disabled="analyzing">
             {{ analyzing ? '分析中...' : '提交分析' }}
           </button>
-          <button class="button secondary" type="button" @click="showToast('增量分析已启动')">增量分析</button>
+          <button class="button secondary" type="button" @click="submitIncremental">增量分析</button>
           <button class="button secondary" type="button" @click="toggleLive">
             {{ isLive ? '暂停更新' : '实时更新' }}
           </button>
@@ -326,7 +326,7 @@
   </div>
 
   <script type="module">
-    import { fetchSnapshot, submitAnalysis, fetchSettings, saveSettings, fetchLedger } from "/static/js/api.js";
+    import { fetchSnapshot, submitAnalysis as apiSubmitAnalysis, fetchSettings, saveSettings, fetchLedger } from "/static/js/api.js";
     import { createStream } from "/static/js/stream.js";
 
     const { createApp, ref, computed, onMounted, onUnmounted, watch, nextTick } = Vue;
@@ -681,7 +681,7 @@
           setState("analyzing");
 
           try {
-            const res = await submitAnalysis(settings.value.bar_count || 80, "balanced");
+            const res = await apiSubmitAnalysis(settings.value.bar_count || 80, "balanced");
             const reader = res.body.getReader();
             const decoder = new TextDecoder();
             let buffer = "";
@@ -744,6 +744,72 @@
           } catch (e) {
             console.error("Analysis failed:", e);
             showToast("分析失败", "warn");
+            setState("error");
+            analyzing.value = false;
+          }
+        }
+
+        async function submitIncremental() {
+          if (analyzing.value) return;
+          if (!decision.value) {
+            showToast("请先完成一次完整分析", "warn");
+            return;
+          }
+          analyzing.value = true;
+          setState("analyzing");
+
+          try {
+            const newBars = settings.value.incremental_max_new_bars || 10;
+            const res = await apiSubmitAnalysis(settings.value.bar_count || 80, "balanced", true, newBars);
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split("\n");
+              buffer = lines.pop() || "";
+              for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                if (line.startsWith("data: ")) {
+                  try {
+                    const data = JSON.parse(line.slice(6));
+                    const ev = data.event;
+                    if (ev === "stage1_started") { flowStep.value = 2; }
+                    else if (ev === "stage1_done") { flowStep.value = 2; }
+                    else if (ev === "stage2_started") { flowStep.value = 3; }
+                    else if (ev === "stage2_done") { flowStep.value = 3; }
+                    else if (ev === "record_saved") { flowStep.value = 4; }
+                    else if (ev === "stage1_failed" || ev === "stage2_failed") {
+                      setState("error"); analyzing.value = false;
+                      showToast(data.message || "分析阶段失败", "warn");
+                    } else if (ev === "cancelled") {
+                      setState("idle"); analyzing.value = false;
+                      showToast("分析已取消", "info");
+                    } else if (ev === "error") {
+                      setState("error"); analyzing.value = false;
+                      showToast(data.message || "分析出错", "warn");
+                    } else if (ev === "done") {
+                      setState("done"); analyzing.value = false;
+                      showToast("增量分析完成", "ok");
+                    }
+                    if (ev === "stage1_reasoning" || ev === "stage1_content" || ev === "stage2_reasoning" || ev === "stage2_content") {
+                      if (data.text) reasoningText.value += data.text + "\n";
+                    } else if (ev === "stage1_result") {
+                      streamMessages.value.push({ title: "增量 · 市场诊断", text: JSON.stringify(data) });
+                    } else if (ev === "stage2_decision") {
+                      decision.value = data;
+                      streamMessages.value.push({ title: "增量 · 交易决策", text: JSON.stringify(data) });
+                    }
+                  } catch (err) { console.warn("SSE parse error:", err); }
+                }
+              }
+            }
+          } catch (e) {
+            console.error("Incremental analysis failed:", e);
+            showToast("增量分析失败", "warn");
             setState("error");
             analyzing.value = false;
           }
@@ -884,7 +950,7 @@
           barCount, lastClose, lastEma20, decisionPillClass,
           dataSourceStatus, snapshotStatus, stage1Status, stage2Status,
           statusText, tokenPct, tokenText, rawJson,
-          showToast, setState, fetchData, submitAnalysis, toggleLive, sendFollowup, saveAndClose,
+          showToast, setState, fetchData, submitAnalysis, submitIncremental, toggleLive, sendFollowup, saveAndClose,
         };
       }
     }).mount("#app");

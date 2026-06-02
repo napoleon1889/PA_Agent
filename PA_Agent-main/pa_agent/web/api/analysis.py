@@ -18,6 +18,8 @@ class SubmitRequest(BaseModel):
 
     bar_count: int = 80
     stance: str = "balanced"
+    incremental: bool = False
+    incremental_new_bars: int | None = None
 
 
 @router.post("/submit")
@@ -31,11 +33,23 @@ async def submit(request: Request, req: SubmitRequest) -> StreamingResponse:
             status_code=503, detail="Analysis service not initialized"
         )
 
+    previous_record = None
+    incremental_new_bar_count = None
+    if req.incremental:
+        previous_record = service.previous_record
+        if previous_record is None:
+            raise HTTPException(
+                status_code=400, detail="No previous analysis record available for incremental analysis"
+            )
+        incremental_new_bar_count = req.incremental_new_bars
+
     async def _event_stream() -> AsyncIterator[str]:
         async for event in service.submit(
             req.bar_count,
             req.stance,
             is_disconnected=request.is_disconnected,
+            previous_record=previous_record,
+            incremental_new_bar_count=incremental_new_bar_count,
         ):
             yield f"event: {event['event']}\ndata: {json.dumps(event)}\n\n"
 

@@ -24,6 +24,12 @@ class AnalysisService:
         self._orch = orchestrator
         self._data_service = data_service
         self._ledger = ledger
+        self._previous_record: "pa_agent.records.schema.AnalysisRecord | None" = None
+
+    @property
+    def previous_record(self) -> "pa_agent.records.schema.AnalysisRecord | None":
+        """Return the most recent successful analysis record, or None."""
+        return self._previous_record
 
     async def submit(
         self,
@@ -32,6 +38,8 @@ class AnalysisService:
         *,
         cancel_check_interval: float = 0.5,
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+        previous_record: "pa_agent.records.schema.AnalysisRecord | None" = None,
+        incremental_new_bar_count: int | None = None,
     ) -> AsyncIterator[dict]:
         """Yield SSE-compatible events from the two-stage analysis pipeline.
 
@@ -71,6 +79,8 @@ class AnalysisService:
             loop,
             bar_count,
             stance,
+            previous_record,
+            incremental_new_bar_count,
         )
 
         try:
@@ -121,6 +131,8 @@ class AnalysisService:
         loop: asyncio.AbstractEventLoop,
         bar_count: int,
         stance: str,
+        previous_record: "pa_agent.records.schema.AnalysisRecord | None" = None,
+        incremental_new_bar_count: int | None = None,
     ) -> None:
         """Run orchestrator.submit() in a thread and push events to the async queue."""
 
@@ -151,6 +163,8 @@ class AnalysisService:
                 on_stage1_content=_on_s1_content,
                 on_stage2_reasoning=_on_s2_reasoning,
                 on_stage2_content=_on_s2_content,
+                previous_record=previous_record,
+                incremental_new_bar_count=incremental_new_bar_count,
             )
         except Exception as exc:
             _put({"event": "error", "type": "unexpected", "message": str(exc)})
@@ -184,6 +198,10 @@ class AnalysisService:
                     ))
                 except Exception:
                     pass  # ledger update failure should not break the flow
+
+        # Store successful record for incremental analysis
+        if not record.exception and record.stage2_decision:
+            self._previous_record = record
 
         _put({"event": "done"})
         _put(None)
