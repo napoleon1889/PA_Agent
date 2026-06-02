@@ -1,0 +1,3 @@
+Starting PA Agent...
+2026-05-31 23:13:03,686 WARNING  pa_agent: Initial data source subscription failed: MT5 initialize() failed: (-10003, 'IPC initialize failed, MetaTrader 5 x64 not found'). Make sure MetaTrader 5 terminal is open and logged in.
+Exit code: 0

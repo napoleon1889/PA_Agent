@@ -35,8 +35,9 @@ def main(host: str = "0.0.0.0", port: int = 8080) -> None:
     analysis_service = AnalysisService(
         orchestrator=orchestrator,
         data_service=data_service,
+        ledger=ctx.ledger,
     )
-    app = create_app(data_service=data_service, analysis_service=analysis_service)
+    app = create_app(data_service=data_service, analysis_service=analysis_service, ledger=ctx.ledger)
     uvicorn.run(app, host=host, port=port)
 
 

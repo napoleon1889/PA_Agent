@@ -31,3 +31,9 @@ export async function saveSettings(payload) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
 }
+
+export async function fetchLedger() {
+    const res = await fetch(`${API_BASE}/api/ledger`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+}

@@ -326,7 +326,7 @@
   </div>
 
   <script type="module">
-    import { fetchSnapshot, submitAnalysis, fetchSettings, saveSettings } from "/static/js/api.js";
+    import { fetchSnapshot, submitAnalysis, fetchSettings, saveSettings, fetchLedger } from "/static/js/api.js";
     import { createStream } from "/static/js/stream.js";
 
     const { createApp, ref, computed, onMounted, onUnmounted, watch, nextTick } = Vue;
@@ -390,6 +390,7 @@
         const toastType = ref("");
         const toastShow = ref(false);
         let toastTimer = null;
+        let ledgerInterval = null;
 
         // Canvas
         let ctx = null;
@@ -422,8 +423,8 @@
           return `等待 · ${settings.value.last_symbol || '--'} ${settings.value.last_timeframe || '--'}`;
         });
 
-        const tokenPct = computed(() => 0);
-        const tokenText = computed(() => "0% · 0 / 2,000,000");
+        const tokenPct = ref(0);
+        const tokenText = ref("0% · 0 / 2,000,000");
 
         const rawJson = computed(() => JSON.stringify(decision.value || { status: "waiting" }, null, 2));
 
@@ -853,6 +854,17 @@
               drawKline();
             });
           }
+
+          // Start ledger polling (every 2s)
+          async function updateLedger() {
+            try {
+              const data = await fetchLedger();
+              tokenPct.value = data.context_pct || 0;
+              tokenText.value = `${tokenPct.value}% · ${data.context_used || 0} / ${data.context_window || 2000000}`;
+            } catch (e) { /* ignore */ }
+          }
+          updateLedger();
+          ledgerInterval = setInterval(updateLedger, 2000);
         });
 
         onUnmounted(() => {
@@ -860,6 +872,7 @@
           chartWrap.value?.removeEventListener("mousemove", onMouseMove);
           chartWrap.value?.removeEventListener("mouseleave", onMouseLeave);
           if (cleanupStream) cleanupStream();
+          if (ledgerInterval) clearInterval(ledgerInterval);
         });
 
         return {

@@ -1,0 +1,1400 @@
+
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PA Agent — 交易分析终端</title>
+  <style>
+    /* ===========================================================
+       Design Tokens (OKLch, Tech/Utility)
+       =========================================================== */
+    :root {
+      --bg:        oklch(14% 0.008 250);
+      --surface-1: oklch(18% 0.01  250);
+      --surface-2: oklch(22% 0.012 250);
+      --surface-3: oklch(26% 0.014 250);
+      --surface-4: oklch(30% 0.016 250);
+
+      --fg:        oklch(94% 0.006 250);
+      --fg-2:      oklch(72% 0.01  250);
+      --fg-3:      oklch(50% 0.012 250);
+
+      --border:    oklch(28% 0.01  250);
+      --border-2:  oklch(34% 0.012 250);
+
+      --accent:    oklch(62% 0.16 145);   /* 青绿 */
+      --accent-2:  oklch(58% 0.18 25);    /* 橙红 */
+      --accent-3:  oklch(65% 0.14 255);   /* 天蓝 */
+
+      --success:   oklch(62% 0.16 145);
+      --danger:    oklch(58% 0.18 25);
+      --warning:   oklch(72% 0.14 85);
+      --info:      oklch(65% 0.14 255);
+
+      --chart-up:   oklch(62% 0.16 145);
+      --chart-down: oklch(58% 0.18 25);
+      --chart-grid: oklch(22% 0.008 250);
+      --chart-line: oklch(68% 0.12 85);   /* 金黄 EMA20 */
+      --chart-line-2: oklch(72% 0.10 255); /* 天蓝 EMA10 */
+      --chart-line-3: oklch(65% 0.14 25);  /* 橙红 EMA60 */
+      --chart-vol-up: oklch(62% 0.16 145 / 0.35);
+      --chart-vol-down: oklch(58% 0.18 25 / 0.35);
+
+      --font-display: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+      --font-body:    -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+      --font-mono:    'JetBrains Mono', 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%; height: 100%;
+      background: var(--bg);
+      color: var(--fg);
+      font: 13px/1.5 var(--font-body);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow: hidden;
+    }
+
+    /* ===========================================================
+       App Shell — 5-row grid matching Scheme B posture
+       =========================================================== */
+    .app {
+      min-width: 1180px;
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: 44px 54px 58px 1fr 28px;
+    }
+
+    /* Shared chrome */
+    .app-header,
+    .flow-bar,
+    .toolbar,
+    .statusbar {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-1);
+    }
+
+    /* ===========================================================
+       Header
+       =========================================================== */
+    .app-header {
+      display: flex; align-items: center; gap: 12px;
+      padding: 0 16px;
+    }
+    .brand { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+    .brand-subtitle { color: var(--fg-2); font-size: 12px; margin-right: auto; }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      height: 24px; padding: 0 10px;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 999px;
+      color: var(--fg-2);
+      background: rgba(255,255,255,0.035);
+      white-space: nowrap; font-size: 12px;
+    }
+    .pill.green  { color: #86efac; border-color: rgba(34,197,94,0.35); background: rgba(34,197,94,0.10); }
+    .pill.amber  { color: #fbbf24; border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.10); }
+    .pill.blue   { color: #7dd3fc; border-color: rgba(56,189,248,0.35); background: rgba(56,189,248,0.10); }
+    .pill.red    { color: #fca5a5; border-color: rgba(239,68,68,0.35); background: rgba(239,68,68,0.10); }
+    .pill.cyan   { color: #5eead4; border-color: rgba(45,212,191,0.35); background: rgba(45,212,191,0.10); }
+
+    /* Model Selector Dropdown */
+    .model-select-wrap { position: relative; }
+    .model-select-trigger {
+      display: inline-flex; align-items: center; gap: 4px;
+      height: 24px; padding: 0 8px 0 10px;
+      border: 1px solid rgba(56,189,248,0.35);
+      border-radius: 999px;
+      color: #7dd3fc;
+      background: rgba(56,189,248,0.10);
+      white-space: nowrap; font-size: 12px;
+      cursor: pointer; user-select: none;
+      transition: background .15s, border-color .15s;
+    }
+    .model-select-trigger:hover {
+      background: rgba(56,189,248,0.18);
+      border-color: rgba(56,189,248,0.55);
+    }
+    .model-select-trigger svg { opacity: .7; }
+    .model-dropdown {
+      position: absolute; top: calc(100% + 6px); right: 0;
+      min-width: 220px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-2);
+      border-radius: 10px;
+      padding: 6px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+      opacity: 0; transform: translateY(-6px); pointer-events: none;
+      transition: opacity .15s, transform .15s;
+      z-index: 100;
+    }
+    .model-dropdown.open { opacity: 1; transform: translateY(0); pointer-events: auto; }
+    .model-dropdown .dd-group-label {
+      font-size: 10px; text-transform: uppercase; letter-spacing: .08em;
+      color: var(--fg-3); padding: 6px 8px 2px;
+    }
+    .model-dropdown .dd-item {
+      display: flex; align-items: center; gap: 8px;
+      padding: 7px 8px; border-radius: 6px;
+      cursor: pointer; font-size: 12px;
+      transition: background .12s;
+    }
+    .model-dropdown .dd-item:hover { background: var(--surface-3); }
+    .model-dropdown .dd-item.active { background: rgba(56,189,248,0.12); }
+    .model-dropdown .dd-item .dd-dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: var(--fg-3); flex-shrink: 0;
+    }
+    .model-dropdown .dd-item.active .dd-dot { background: #7dd3fc; }
+    .model-dropdown .dd-item .dd-name { color: var(--fg); }
+    .model-dropdown .dd-item .dd-meta {
+      margin-left: auto; color: var(--fg-3); font-size: 11px;
+      font-family: var(--font-mono);
+    }
+    .model-dropdown .dd-divider {
+      height: 1px; background: var(--border);
+      margin: 4px 6px;
+    }
+
+    /* ===========================================================
+       Flow Bar — 5-step pipeline from Scheme B
+       =========================================================== */
+    .flow-bar {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 16px; align-items: center;
+      padding: 0 16px;
+    }
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(128px, 1fr));
+      gap: 6px; max-width: 900px;
+    }
+    .step {
+      position: relative;
+      display: grid;
+      grid-template-columns: 24px 1fr;
+      grid-template-rows: 18px 16px;
+      column-gap: 8px; align-items: center;
+      color: var(--fg-2);
+    }
+    .dot {
+      grid-row: 1 / 3;
+      width: 20px; height: 20px; border-radius: 50%;
+      border: 1.5px solid var(--border-2);
+      background: var(--surface-2);
+      transition: all .2s ease;
+    }
+    .step.done .dot {
+      background: var(--success); border-color: var(--success);
+      box-shadow: 0 0 0 3px rgba(34,197,94,0.12);
+    }
+    .step.active .dot {
+      border-color: var(--accent-3);
+      box-shadow: 0 0 0 4px rgba(56,189,248,0.14);
+    }
+    .step.error .dot {
+      background: var(--danger); border-color: var(--danger);
+      box-shadow: 0 0 0 3px rgba(239,68,68,0.12);
+    }
+    .step-name { color: var(--fg); font-weight: 700; line-height: 18px; font-size: 12px; }
+    .step-caption { color: var(--fg-3); font-size: 11px; line-height: 16px; }
+
+    .state-switcher { display: flex; gap: 6px; }
+    .state-switcher button {
+      height: 30px; padding: 0 14px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--fg-2);
+      font-size: 12px; cursor: pointer;
+      transition: all .12s ease;
+    }
+    .state-switcher button:hover { background: var(--surface-3); }
+    .state-switcher button.active {
+      color: var(--bg);
+      background: var(--accent-3);
+      border-color: var(--accent-3);
+      font-weight: 700;
+    }
+
+    /* ===========================================================
+       Toolbar
+       =========================================================== */
+    .toolbar {
+      display: grid;
+      grid-template-columns: minmax(420px, 1fr) minmax(200px, auto) minmax(420px, auto);
+      gap: 14px; align-items: center;
+      padding: 0 16px;
+    }
+    .tool-group { min-width: 0; display: flex; align-items: center; gap: 8px; }
+    .field { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .field label { color: var(--fg-2); font-weight: 600; white-space: nowrap; font-size: 12px; }
+    .select-like {
+      height: 34px; min-width: 86px; padding: 0 12px;
+      display: inline-flex; align-items: center;
+      border: 1px solid var(--border); border-radius: 6px;
+      background: var(--bg); color: var(--fg);
+      font-family: var(--font-mono); font-size: 12px;
+      cursor: pointer; transition: border-color .12s;
+    }
+    .select-like:hover { border-color: var(--border-2); }
+    .select-like.symbol { min-width: 136px; }
+    .checkbox {
+      width: 18px; height: 18px;
+      border: 1px solid var(--border); border-radius: 4px;
+      background: var(--bg); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+      transition: all .12s;
+    }
+    .checkbox.checked {
+      background: var(--accent); border-color: var(--accent);
+    }
+    .checkbox.checked::after {
+      content: '✓'; color: var(--bg); font-size: 11px; font-weight: 700;
+    }
+    .button {
+      height: 34px; padding: 0 14px;
+      border: 1px solid var(--border); border-radius: 6px;
+      background: var(--surface-2); color: var(--fg);
+      font-size: 12px; font-weight: 600;
+      cursor: pointer; white-space: nowrap;
+      transition: all .12s ease;
+    }
+    .button:hover { background: var(--surface-3); }
+    .button.primary {
+      background: #15803d; border-color: #16a34a; color: #fff;
+    }
+    .button.primary:hover { filter: brightness(1.1); }
+    .button.secondary { color: var(--fg-2); }
+    .button.cyan {
+      color: var(--bg); background: var(--accent); border-color: var(--accent);
+    }
+
+    /* ===========================================================
+       Workspace
+       =========================================================== */
+    .workspace {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(460px, 42vw) minmax(620px, 1fr);
+      gap: 12px;
+      min-height: 0;
+      padding: 12px 14px;
+      background: var(--bg);
+    }
+
+    .chart-panel, .ai-panel {
+      min-height: 0;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+
+    /* ===========================================================
+       Chart Panel
+       =========================================================== */
+    .chart-panel {
+      display: grid;
+      grid-template-rows: 48px 1fr auto 32px;
+    }
+    .panel-titlebar {
+      display: flex; align-items: center; gap: 10px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-1);
+    }
+    .panel-title { font-size: 14px; font-weight: 700; }
+    .panel-meta { color: var(--fg-2); font-size: 12px; margin-right: auto; }
+
+    .chart-canvas-wrap {
+      position: relative;
+      overflow: hidden;
+      background: var(--bg);
+    }
+    .chart-canvas-wrap canvas { display: block; width: 100%; height: 100%; }
+
+    .price-axis {
+      position: absolute; left: 10px; top: 32px; bottom: 24px;
+      display: flex; flex-direction: column; justify-content: space-between;
+      color: var(--fg-2);
+      font-family: var(--font-mono); font-size: 11px;
+      pointer-events: none;
+    }
+
+    .time-axis {
+      position: absolute; left: 50px; right: 16px; bottom: 4px;
+      display: flex; justify-content: space-between;
+      color: var(--fg-3);
+      font-family: var(--font-mono); font-size: 10px;
+      pointer-events: none;
+    }
+
+    .vol-label {
+      position: absolute; left: 56px;
+      color: var(--fg-3);
+      font-family: var(--font-mono); font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    /* Crosshair + Tooltip */
+    .crosshair {
+      position: absolute; inset: 0;
+      pointer-events: none;
+      z-index: 5;
+    }
+    .crosshair .vline, .crosshair .hline {
+      position: absolute;
+      background: var(--accent-3);
+      opacity: 0;
+      transition: opacity .06s;
+    }
+    .crosshair .vline { width: 1px; top: 0; bottom: 0; }
+    .crosshair .hline { height: 1px; left: 0; right: 0; }
+    .crosshair.active .vline, .crosshair.active .hline { opacity: 0.45; }
+
+    .chart-tooltip {
+      position: absolute;
+      top: 8px; left: 56px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: rgba(10,14,20,0.92);
+      border: 1px solid var(--border);
+      color: var(--fg);
+      font-family: var(--font-mono); font-size: 11px;
+      line-height: 1.6;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity .1s;
+      z-index: 6;
+      white-space: nowrap;
+    }
+    .chart-tooltip.active { opacity: 1; }
+    .chart-tooltip .tt-row { display: flex; gap: 10px; }
+    .chart-tooltip .tt-label { color: var(--fg-3); }
+    .chart-tooltip .tt-up { color: var(--chart-up); }
+    .chart-tooltip .tt-down { color: var(--chart-down); }
+
+    /* Legend */
+    .chart-legend {
+      display: flex; align-items: center; gap: 14px;
+      padding: 0 14px;
+      height: 28px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-1);
+      font-family: var(--font-mono); font-size: 11px;
+      color: var(--fg-2);
+    }
+    .chart-legend .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .chart-legend .legend-dot { width: 10px; height: 2px; border-radius: 1px; }
+
+    /* Trade lines rendered on Canvas — see drawKline() */
+
+    .chart-footer {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 14px;
+      color: var(--fg-2);
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      background: var(--surface-1);
+    }
+
+    /* ===========================================================
+       AI Panel
+       =========================================================== */
+    .ai-panel {
+      display: grid;
+      grid-template-rows: 44px auto 1fr auto;
+    }
+    .tabs {
+      display: flex; align-items: end; gap: 2px;
+      padding: 8px 12px 0;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-1);
+    }
+    .tab {
+      height: 36px; padding: 0 16px;
+      border: 1px solid transparent; border-bottom: 0;
+      border-radius: 8px 8px 0 0;
+      background: transparent; color: var(--fg-2);
+      cursor: pointer; font-size: 12px; font-weight: 500;
+      transition: all .12s;
+    }
+    .tab:hover { color: var(--fg); }
+    .tab.active {
+      color: var(--fg); background: var(--surface-2);
+      border-color: var(--border);
+      box-shadow: inset 0 -2px 0 var(--accent-3);
+    }
+
+    /* Summary strip */
+    .summary-strip {
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) repeat(4, minmax(110px, auto));
+      gap: 8px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-1);
+    }
+    .metric {
+      min-height: 46px;
+      display: flex; flex-direction: column; justify-content: center; gap: 4px;
+      padding: 8px 10px;
+      border: 1px solid var(--border); border-radius: 6px;
+      background: var(--surface-2);
+    }
+    .metric .label { color: var(--fg-2); font-size: 11px; }
+    .metric .value { color: var(--fg); font-weight: 700; font-family: var(--font-mono); font-size: 13px; }
+    .metric.primary .value { color: #86efac; font-family: inherit; font-size: 14px; }
+
+    /* AI Content */
+    .ai-content {
+      min-height: 0; overflow: auto;
+      padding: 12px;
+      background: var(--surface-1);
+    }
+
+    /* Decision layout */
+    .decision-layout {
+      display: grid;
+      grid-template-columns: minmax(300px, 0.78fr) 1fr;
+      gap: 12px;
+    }
+    .section {
+      border: 1px solid var(--border); border-radius: 8px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+    .section-title {
+      height: 38px;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 700; font-size: 13px;
+      background: var(--surface-3);
+    }
+    .decision-list { display: grid; gap: 1px; background: var(--border); }
+    .decision-row {
+      display: grid; grid-template-columns: 110px 1fr; gap: 8px;
+      padding: 10px 12px; background: var(--surface-2);
+    }
+    .decision-row .key { color: var(--fg-2); font-size: 12px; }
+    .decision-row .val { color: var(--fg); font-weight: 700; font-family: var(--font-mono); font-size: 12px; }
+
+    .reasons {
+      margin: 0; padding: 12px 16px 14px 28px;
+      color: var(--fg); line-height: 1.7; font-size: 12px;
+    }
+    .reasons li { margin-bottom: 6px; }
+    .path-list { display: grid; gap: 8px; padding: 12px; }
+    .path-item {
+      display: grid; grid-template-columns: 22px 1fr auto;
+      align-items: center; gap: 8px;
+      padding: 9px 10px;
+      border: 1px solid var(--border); border-radius: 6px;
+      background: var(--surface-1);
+    }
+    .path-index {
+      width: 22px; height: 22px;
+      display: grid; place-items: center; border-radius: 50%;
+      background: rgba(45,212,191,0.12); color: var(--accent);
+      font-size: 11px; font-weight: 700;
+    }
+    .path-item span:nth-child(2) { font-size: 12px; color: var(--fg); }
+
+    /* Stream view */
+    .stream-block { display: none; gap: 10px; }
+    .stream-card {
+      padding: 12px;
+      border: 1px solid var(--border); border-radius: 8px;
+      background: var(--surface-2); line-height: 1.65; font-size: 12px;
+    }
+    .stream-card strong { color: var(--accent-3); }
+
+    /* Code block */
+    .code-block {
+      display: none;
+      margin: 0; min-height: 360px; padding: 16px;
+      background: #120d1a;
+      color: #d8c7ff;
+      border: 1px solid rgba(155,126,255,0.12); border-radius: 8px;
+      overflow: auto;
+      font-family: var(--font-mono); font-size: 12px; line-height: 1.55;
+      white-space: pre-wrap;
+    }
+
+    /* Followup input */
+    .followup {
+      display: grid; grid-template-columns: 1fr 88px;
+      gap: 8px;
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-1);
+    }
+    .followup input {
+      height: 44px;
+      border: 1px solid var(--border); border-radius: 6px;
+      background: var(--bg); color: var(--fg);
+      padding: 0 14px; outline: none; font-size: 13px;
+      transition: border-color .12s;
+    }
+    .followup input:focus { border-color: var(--accent-3); }
+    .followup input::placeholder { color: var(--fg-3); }
+    .followup-actions {
+      display: grid; grid-template-rows: 1fr 1fr; gap: 6px;
+    }
+    .followup-actions button {
+      border: 1px solid var(--border); border-radius: 6px;
+      color: var(--fg); background: var(--surface-2);
+      font-weight: 600; font-size: 12px; cursor: pointer;
+      transition: all .12s;
+    }
+    .followup-actions button:hover { background: var(--surface-3); }
+    .followup-actions button.send {
+      background: #15803d; border-color: #16a34a; color: #fff;
+    }
+
+    /* ===========================================================
+       Status Bar
+       =========================================================== */
+    .statusbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 14px;
+      color: var(--fg-2); font-size: 11px;
+      border-bottom: 0;
+    }
+    .progress {
+      display: inline-grid; grid-template-columns: 128px auto;
+      gap: 10px; align-items: center;
+      margin-left: 12px;
+      font-family: var(--font-mono);
+    }
+    .progress-track {
+      height: 6px;
+      border: 1px solid var(--border); border-radius: 999px;
+      overflow: hidden; background: var(--bg);
+    }
+    .progress-fill {
+      width: 6.3%; height: 100%;
+      background: var(--accent-3);
+      transition: width .3s ease;
+    }
+
+    /* ===========================================================
+       View / State toggles
+       =========================================================== */
+    body[data-view="raw"] .decision-layout,
+    body[data-view="raw"] .stream-block { display: none; }
+    body[data-view="raw"] .code-block { display: block; }
+
+    body[data-view="live"] .decision-layout,
+    body[data-view="live"] .code-block { display: none; }
+    body[data-view="live"] .stream-block { display: grid; }
+
+    body[data-view="decision"] .stream-block,
+    body[data-view="decision"] .code-block { display: none; }
+    body[data-view="decision"] .decision-layout { display: grid; }
+
+    body[data-state="analyzing"] .snapshot-state { display: inline-flex; }
+    body[data-state="analyzing"] .decision-ready-state,
+    body[data-state="analyzing"] .error-state { display: none; }
+
+    body[data-state="done"] .snapshot-state,
+    body[data-state="done"] .error-state { display: none; }
+
+    body[data-state="error"] .decision-ready-state,
+    body[data-state="error"] .snapshot-state { display: none; }
+
+    body[data-state="idle"] .snapshot-state,
+    body[data-state="idle"] .decision-ready-state,
+    body[data-state="idle"] .error-state { display: none; }
+
+    body[data-state="error"] .code-block { display: block; }
+    body[data-state="error"] .decision-layout,
+    body[data-state="error"] .stream-block { display: none; }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--fg-3); }
+
+    /* Toast */
+    .toast {
+      position: fixed; top: 16px; right: 16px;
+      padding: 10px 16px; border-radius: 6px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      color: var(--fg); font-size: 12px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.4);
+      opacity: 0; transform: translateY(-8px);
+      transition: opacity .2s, transform .2s;
+      z-index: 9999; pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.ok   { border-color: rgba(34,197,94,0.4); color: #86efac; }
+    .toast.warn { border-color: rgba(245,158,11,0.4); color: #fbbf24; }
+    .toast.info { border-color: rgba(56,189,248,0.4); color: #7dd3fc; }
+
+    /* Responsive */
+    @media (max-width: 1280px) {
+      .app { min-width: 1024px; }
+      .toolbar { grid-template-columns: 1fr; height: auto; padding-block: 8px; }
+      .workspace { grid-template-columns: minmax(390px, 41vw) minmax(560px, 1fr); }
+      .summary-strip { grid-template-columns: repeat(3, 1fr); }
+    }
+  </style>
+</head>
+<body data-state="done" data-view="decision">
+  <main class="app">
+    <!-- ====== Header ====== -->
+    <header class="app-header">
+      <div class="brand">PA Agent</div>
+      <div class="brand-subtitle">Trading Terminal · 分析仅供参考，不构成投资建议</div>
+      <div class="model-select-wrap" id="model-select-wrap">
+        <div class="model-select-trigger" id="model-trigger" tabindex="0" aria-haspopup="listbox" aria-expanded="false">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z"/><path d="M12 6v6l4 2"/></svg>
+          <span id="model-label">MiniMax-M2.7-highspeed</span>
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </div>
+        <div class="model-dropdown" id="model-dropdown" role="listbox">
+          <div class="dd-group-label">主模型</div>
+          <div class="dd-item active" data-model="MiniMax-M2.7-highspeed" data-desc="极速 · 1.2s" role="option" aria-selected="true">
+            <span class="dd-dot"></span>
+            <span class="dd-name">MiniMax-M2.7-highspeed</span>
+            <span class="dd-meta">极速 · 1.2s</span>
+          </div>
+          <div class="dd-item" data-model="MiniMax-M2.7-standard" data-desc="均衡 · 2.8s" role="option" aria-selected="false">
+            <span class="dd-dot"></span>
+            <span class="dd-name">MiniMax-M2.7-standard</span>
+            <span class="dd-meta">均衡 · 2.8s</span>
+          </div>
+          <div class="dd-item" data-model="MiniMax-M2.7-deep" data-desc="深度 · 5.1s" role="option" aria-selected="false">
+            <span class="dd-dot"></span>
+            <span class="dd-name">MiniMax-M2.7-deep</span>
+            <span class="dd-meta">深度 · 5.1s</span>
+          </div>
+          <div class="dd-divider"></div>
+          <div class="dd-group-label">备用模型</div>
+          <div class="dd-item" data-model="GPT-4o-mini" data-desc="OpenAI · 1.5s" role="option" aria-selected="false">
+            <span class="dd-dot"></span>
+            <span class="dd-name">GPT-4o-mini</span>
+            <span class="dd-meta">OpenAI · 1.5s</span>
+          </div>
+          <div class="dd-item" data-model="Claude-3.5-Sonnet" data-desc="Anthropic · 2.1s" role="option" aria-selected="false">
+            <span class="dd-dot"></span>
+            <span class="dd-name">Claude-3.5-Sonnet</span>
+            <span class="dd-meta">Anthropic · 2.1s</span>
+          </div>
+          <div class="dd-divider"></div>
+          <div class="dd-item" data-model="custom" data-desc="自定义" role="option" aria-selected="false">
+            <span class="dd-dot"></span>
+            <span class="dd-name">+ 添加自定义模型</span>
+            <span class="dd-meta">配置</span>
+          </div>
+        </div>
+      </div>
+      <span class="pill green">API 已配置</span>
+      <span class="pill" id="header-settings-btn" style="cursor:pointer;">设置</span>
+    </header>
+
+    <!-- ====== Flow Bar ====== -->
+    <section class="flow-bar" aria-label="分析流程">
+      <div class="steps" id="steps">
+        <div class="step done" data-step="data">
+          <span class="dot"></span>
+          <span class="step-name">数据</span>
+          <span class="step-caption">RQData 已连接</span>
+        </div>
+        <div class="step done" data-step="snapshot">
+          <span class="dot"></span>
+          <span class="step-name">快照</span>
+          <span class="step-caption">已收盘 K 线</span>
+        </div>
+        <div class="step done" data-step="stage1">
+          <span class="dot"></span>
+          <span class="step-name">诊断</span>
+          <span class="step-caption">阶段一完成</span>
+        </div>
+        <div class="step done" data-step="stage2">
+          <span class="dot"></span>
+          <span class="step-name">决策</span>
+          <span class="step-caption">70.2s 完成</span>
+        </div>
+        <div class="step active" data-step="review">
+          <span class="dot"></span>
+          <span class="step-name">追问</span>
+          <span class="step-caption">可继续分析</span>
+        </div>
+      </div>
+      <div class="state-switcher" aria-label="预览状态切换">
+        <button type="button" data-state-button="idle">空闲</button>
+        <button type="button" data-state-button="analyzing">分析中</button>
+        <button type="button" class="active" data-state-button="done">决策完成</button>
+        <button type="button" data-state-button="error">异常</button>
+      </div>
+    </section>
+
+    <!-- ====== Toolbar ====== -->
+    <section class="toolbar" aria-label="操作区">
+      <div class="tool-group">
+        <div class="field">
+          <label>数据来源</label>
+          <div class="select-like">RQData</div>
+        </div>
+        <div class="field">
+          <label>品种</label>
+          <div class="select-like symbol">JD2609.DCE</div>
+        </div>
+        <div class="field">
+          <label>周期</label>
+          <div class="select-like">1h</div>
+        </div>
+        <button class="button secondary" type="button" id="btn-fetch">获取数据</button>
+      </div>
+      <div class="tool-group">
+        <span class="checkbox checked" id="chk-wait" aria-hidden="true"></span>
+        <span style="color:var(--fg-2);font-size:12px;">等待最新K线收盘后提交</span>
+      </div>
+      <div class="tool-group" style="justify-content: flex-end;">
+        <button class="button primary" type="button" id="btn-analyze">提交分析</button>
+        <button class="button secondary" type="button" id="btn-incremental">增量分析</button>
+        <button class="button secondary" type="button" id="btn-demo">演示模式</button>
+        <button class="button secondary" type="button" id="btn-live">图表实时更新</button>
+        <button class="button secondary" type="button" id="btn-restore">恢复图表</button>
+      </div>
+    </section>
+
+    <!-- ====== Workspace ====== -->
+    <section class="workspace">
+      <!-- Chart -->
+      <div class="chart-panel">
+        <div class="panel-titlebar">
+          <span class="panel-title">JD2609.DCE · 1h</span>
+          <span class="panel-meta">100 根已收盘 K 线 · EMA20</span>
+          <span class="pill green decision-ready-state">实时刷新中 · 4s</span>
+          <span class="pill amber snapshot-state">快照冻结 · AI 使用已收盘K线</span>
+          <span class="pill red error-state">数据保留 · 等待处理异常</span>
+        </div>
+        <div class="chart-canvas-wrap" id="chart-wrap">
+          <canvas id="kline-canvas"></canvas>
+          <div class="price-axis" id="price-axis"></div>
+          <div class="time-axis" id="time-axis"></div>
+          <div class="vol-label" id="vol-label">成交量 (VOL)</div>
+          <div class="crosshair" id="crosshair">
+            <div class="vline" id="cross-v"></div>
+            <div class="hline" id="cross-h"></div>
+          </div>
+          <div class="chart-tooltip" id="chart-tooltip"></div>
+          <!-- Trade lines drawn on Canvas -->
+        </div>
+        <div class="chart-legend" id="chart-legend">
+          <span class="legend-item"><span class="legend-dot" style="background:var(--chart-line-2)"></span>EMA10</span>
+          <span class="legend-item"><span class="legend-dot" style="background:var(--chart-line)"></span>EMA20</span>
+          <span class="legend-item"><span class="legend-dot" style="background:var(--chart-line-3)"></span>EMA60</span>
+          <span class="legend-item"><span class="legend-dot" style="background:var(--chart-up)"></span>涨</span>
+          <span class="legend-item"><span class="legend-dot" style="background:var(--chart-down)"></span>跌</span>
+        </div>
+        <div class="chart-footer">
+          <span>滚轮缩放 · 拖拽平移 · 当前为分析快照</span>
+          <span id="chart-footer-price">Price 4289 · EMA20 4197</span>
+        </div>
+      </div>
+
+      <!-- AI Panel -->
+      <aside class="ai-panel">
+        <nav class="tabs" aria-label="AI 侧栏">
+          <button class="tab" type="button" data-view-button="live">实时</button>
+          <button class="tab active" type="button" data-view-button="decision">决策</button>
+          <button class="tab" type="button">路径</button>
+          <button class="tab" type="button">可视化</button>
+          <button class="tab" type="button" data-view-button="raw">原始</button>
+          <button class="tab" type="button">调试</button>
+        </nav>
+
+        <div class="summary-strip">
+          <div class="metric primary">
+            <span class="label">最终动作</span>
+            <span class="value">不下单 · 等待回踩确认</span>
+          </div>
+          <div class="metric">
+            <span class="label">方向概率</span>
+            <span class="value">Bear 40%</span>
+          </div>
+          <div class="metric">
+            <span class="label">关键上破</span>
+            <span class="value">4306</span>
+          </div>
+          <div class="metric">
+            <span class="label">支撑区</span>
+            <span class="value">4220-4230</span>
+          </div>
+          <div class="metric">
+            <span class="label">耗时</span>
+            <span class="value">70.2s</span>
+          </div>
+        </div>
+
+        <div class="ai-content">
+          <!-- Decision View -->
+          <div class="decision-layout">
+            <section class="section">
+              <div class="section-title">
+                <span>决策摘要</span>
+                <span class="pill amber">Wait</span>
+              </div>
+              <div class="decision-list">
+                <div class="decision-row">
+                  <span class="key">订单类型</span>
+                  <span class="val">不下单</span>
+                </div>
+                <div class="decision-row">
+                  <span class="key">交易方向</span>
+                  <span class="val">等待</span>
+                </div>
+                <div class="decision-row">
+                  <span class="key">触发条件</span>
+                  <span class="val">上破 4306 或回踩 4220</span>
+                </div>
+                <div class="decision-row">
+                  <span class="key">失效条件</span>
+                  <span class="val">跌破支撑区后无修复</span>
+                </div>
+                <div class="decision-row">
+                  <span class="key">下一根预测</span>
+                  <span class="val">Bear 40 / Neutral 35</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="section">
+              <div class="section-title">
+                <span>为什么等待</span>
+                <span class="pill blue">Stage 2 完成</span>
+              </div>
+              <ol class="reasons">
+                <li>当前价格位于通道上轨附近，直接追多需要突破 4306 才有更高胜率。</li>
+                <li>EMA20 与现价距离约 92 点，回踩修复概率高于直接上涨概率。</li>
+                <li>K1 为高位小阳线，尚未形成可靠突破确认，等待回踩或上破更清晰。</li>
+              </ol>
+              <div class="path-list">
+                <div class="path-item">
+                  <span class="path-index">1</span>
+                  <span>禁止行为检查：未触发禁止条款</span>
+                  <span class="pill green">pass</span>
+                </div>
+                <div class="path-item">
+                  <span class="path-index">2</span>
+                  <span>信号质量：无有效入场信号</span>
+                  <span class="pill amber">wait</span>
+                </div>
+                <div class="path-item">
+                  <span class="path-index">3</span>
+                  <span>执行结论：等待回踩 EMA 或突破确认</span>
+                  <span class="pill amber">hold</span>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Live Stream View -->
+          <div class="stream-block">
+            <div class="stream-card"><strong>阶段一 · 市场诊断</strong><br />微型上升通道延续，但上轨附近出现放缓。趋势仍偏多，追价风险升高。</div>
+            <div class="stream-card"><strong>阶段二 · 交易决策</strong><br />没有有效入场信号，等待回踩 EMA 修复或突破 4306 后再评估。</div>
+            <div class="stream-card"><strong>Token</strong><br />阶段一思考 619 + 回答 7,315 字；阶段二思考 1,748 + 回答 6,667 字。</div>
+          </div>
+
+          <!-- Raw JSON View -->
+          <pre class="code-block">{
+  "terminal": {
+    "node_id": "10.3",
+    "outcome": "wait",
+    "label": "无有效入场信号，等待回踩EMA或突破确认"
+  },
+  "next_bar_prediction": {
+    "direction": "bearish",
+    "probabilities": {
+      "bullish": 25,
+      "bearish": 40,
+      "neutral": 35
+    },
+    "reasoning": "K1为高位小阳线，价格4289高于开盘5个点，但实体仍偏小。EMA20在4197，与现价距离92点。若回撤，支撑依次为4270-4280、4250-4260、4220-4230。"
+  }
+}</pre>
+        </div>
+
+        <div class="followup">
+          <input id="followup-input" placeholder="追问当前分析，例如：如果跌破 4220 怎么处理？" />
+          <div class="followup-actions">
+            <button class="send" type="button" id="btn-send">发送</button>
+            <button type="button" id="btn-clear">清空</button>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- ====== Status Bar ====== -->
+    <footer class="statusbar">
+      <span id="status-left">RQData 获取数据超时 15s · JD2609.DCE 1h · 清除策略缓存</span>
+      <span>
+        上下文
+        <span class="progress">
+          <span class="progress-track"><span class="progress-fill" id="progress-fill"></span></span>
+          <span id="progress-text">6.3% · 126,165 / 1,997,000</span>
+        </span>
+      </span>
+    </footer>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    /* ===========================================================
+       State Machine & View Switching
+       =========================================================== */
+    const body = document.body;
+    const stateButtons = [...document.querySelectorAll("[data-state-button]")];
+    const viewButtons = [...document.querySelectorAll("[data-view-button]")];
+    const steps = [...document.querySelectorAll(".step")];
+
+    function setState(state) {
+      body.dataset.state = state;
+      stateButtons.forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.stateButton === state);
+      });
+      steps.forEach((step) => step.className = "step");
+
+      if (state === "idle") {
+        steps[0].classList.add("active");
+        setView("live");
+        updateStatus("等待数据获取 · 点击「获取数据」开始");
+        updateProgress(0, "0% · 0 / 1,997,000");
+      } else if (state === "analyzing") {
+        steps[0].classList.add("done");
+        steps[1].classList.add("done");
+        steps[2].classList.add("active");
+        setView("live");
+        updateStatus("AI 分析中 · MiniMax-M2.7-highspeed · 阶段一诊断...");
+        updateProgress(3.1, "3.1% · 62,000 / 1,997,000");
+        simulateAnalyzing();
+      } else if (state === "error") {
+        steps[0].classList.add("done");
+        steps[1].classList.add("done");
+        steps[2].classList.add("done");
+        steps[3].classList.add("error");
+        setView("raw");
+        updateStatus("数据获取异常 · RQData 连接超时 · 请检查网络");
+        updateProgress(1.2, "1.2% · 24,000 / 1,997,000");
+      } else {
+        steps.forEach((step, i) => step.classList.toggle("done", i < 4));
+        steps[4].classList.add("active");
+        setView("decision");
+        updateStatus("RQData 获取数据超时 15s · JD2609.DCE 1h · 清除策略缓存");
+        updateProgress(6.3, "6.3% · 126,165 / 1,997,000");
+      }
+    }
+
+    function setView(view) {
+      body.dataset.view = view;
+      viewButtons.forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.viewButton === view);
+      });
+    }
+
+    stateButtons.forEach((btn) => {
+      btn.addEventListener("click", () => setState(btn.dataset.stateButton));
+    });
+    viewButtons.forEach((btn) => {
+      btn.addEventListener("click", () => setView(btn.dataset.viewButton));
+    });
+
+    /* ===========================================================
+       Toast
+       =========================================================== */
+    function showToast(msg, type) {
+      const toast = document.getElementById("toast");
+      toast.textContent = msg;
+      toast.className = "toast" + (type ? " " + type : "");
+      requestAnimationFrame(() => toast.classList.add("show"));
+      setTimeout(() => toast.classList.remove("show"), 2200);
+    }
+
+    document.getElementById("btn-fetch").addEventListener("click", () => showToast("正在获取数据..."));
+    document.getElementById("btn-analyze").addEventListener("click", () => {
+      setState("analyzing");
+      showToast("分析已提交");
+    });
+    document.getElementById("btn-incremental").addEventListener("click", () => showToast("增量分析已启动"));
+    document.getElementById("btn-demo").addEventListener("click", () => showToast("演示模式已开启"));
+    document.getElementById("btn-live").addEventListener("click", () => showToast("实时更新已开启"));
+    document.getElementById("btn-restore").addEventListener("click", () => showToast("图表已恢复"));
+    document.getElementById("btn-send").addEventListener("click", () => {
+      const input = document.getElementById("followup-input");
+      if (input.value.trim()) { showToast("消息已发送"); input.value = ""; }
+    });
+    document.getElementById("btn-clear").addEventListener("click", () => {
+      document.getElementById("followup-input").value = "";
+      showToast("输入已清空");
+    });
+    document.getElementById("chk-wait").addEventListener("click", function() {
+      this.classList.toggle("checked");
+      showToast(this.classList.contains("checked") ? "已启用：等待K线收盘" : "已关闭：等待K线收盘");
+    });
+
+    function updateStatus(text) {
+      document.getElementById("status-left").textContent = text;
+    }
+    function updateProgress(pct, label) {
+      document.getElementById("progress-fill").style.width = pct + "%";
+      document.getElementById("progress-text").textContent = label;
+    }
+
+    /* Simulate analyzing progression */
+    function simulateAnalyzing() {
+      setTimeout(() => {
+        if (body.dataset.state !== "analyzing") return;
+        steps[2].classList.remove("active");
+        steps[2].classList.add("done");
+        steps[3].classList.add("active");
+        updateStatus("AI 分析中 · MiniMax-M2.7-highspeed · 阶段二决策...");
+        updateProgress(4.5, "4.5% · 90,000 / 1,997,000");
+      }, 2500);
+      setTimeout(() => {
+        if (body.dataset.state !== "analyzing") return;
+        setState("done");
+        showToast("分析完成 · 决策已生成");
+      }, 5000);
+    }
+
+    /* ===========================================================
+       K-Line Canvas Drawing
+       =========================================================== */
+    const canvas = document.getElementById("kline-canvas");
+    const ctx = canvas.getContext("2d");
+
+    const candles = [
+      { o: 4085, h: 4095, l: 4080, c: 4092, up: true },
+      { o: 4092, h: 4120, l: 4088, c: 4115, up: true },
+      { o: 4115, h: 4130, l: 4105, c: 4125, up: true },
+      { o: 4125, h: 4145, l: 4118, c: 4138, up: true },
+      { o: 4138, h: 4160, l: 4130, c: 4155, up: true },
+      { o: 4155, h: 4165, l: 4135, c: 4140, up: false },
+      { o: 4140, h: 4170, l: 4132, c: 4165, up: true },
+      { o: 4165, h: 4180, l: 4150, c: 4172, up: true },
+      { o: 4172, h: 4190, l: 4160, c: 4185, up: true },
+      { o: 4185, h: 4200, l: 4120, c: 4125, up: false },
+      { o: 4125, h: 4150, l: 4110, c: 4145, up: true },
+      { o: 4145, h: 4160, l: 4130, c: 4152, up: true },
+      { o: 4152, h: 4260, l: 4145, c: 4250, up: true },
+      { o: 4250, h: 4265, l: 4230, c: 4240, up: false },
+      { o: 4240, h: 4248, l: 4210, c: 4220, up: false },
+      { o: 4220, h: 4235, l: 4205, c: 4215, up: false },
+      { o: 4215, h: 4225, l: 4180, c: 4190, up: false },
+      { o: 4190, h: 4210, l: 4185, c: 4205, up: true },
+      { o: 4205, h: 4215, l: 4195, c: 4208, up: true },
+      { o: 4208, h: 4290, l: 4200, c: 4289, up: true },
+    ];
+
+    const ema20 = [4088, 4100, 4115, 4130, 4148, 4145, 4150, 4158, 4168, 4150, 4148, 4150, 4180, 4205, 4210, 4200, 4185, 4175, 4178, 4195];
+    const ema10 = [4085, 4095, 4110, 4125, 4145, 4140, 4150, 4162, 4175, 4145, 4138, 4148, 4200, 4225, 4228, 4215, 4200, 4190, 4195, 4210];
+    const ema60 = [4070, 4075, 4082, 4090, 4100, 4105, 4112, 4120, 4130, 4128, 4125, 4126, 4135, 4145, 4152, 4155, 4152, 4148, 4145, 4146];
+
+    // Synthetic volume data
+    const volumes = [120, 180, 95, 210, 340, 560, 180, 150, 200, 890, 420, 310, 780, 450, 320, 280, 510, 190, 160, 220];
+
+    function resizeCanvas() {
+      const wrap = canvas.parentElement;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = wrap.clientWidth * dpr;
+      canvas.height = wrap.clientHeight * dpr;
+      canvas.style.width = wrap.clientWidth + "px";
+      canvas.style.height = wrap.clientHeight + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawKline();
+    }
+
+    function drawKline() {
+      const wrap = canvas.parentElement;
+      const w = wrap.clientWidth;
+      const h = wrap.clientHeight;
+      ctx.clearRect(0, 0, w, h);
+
+      const marginLeft = 50;
+      const marginRight = 16;
+      const marginTop = 24;
+      const marginBottom = 48; // space for time axis + volume
+      const volHeight = 72;    // volume sub-chart height
+      const chartH = h - marginTop - marginBottom - volHeight;
+      const chartW = w - marginLeft - marginRight;
+      const minP = 4050, maxP = 4300;
+      const maxVol = Math.max(...volumes) * 1.15;
+
+      // ---- Grid (4 horizontal, 6 vertical dashed) ----
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--chart-grid").trim();
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 4]);
+      for (let i = 0; i <= 4; i++) {
+        const y = marginTop + chartH * (i / 4);
+        ctx.beginPath(); ctx.moveTo(marginLeft, y); ctx.lineTo(w - marginRight, y); ctx.stroke();
+      }
+      for (let i = 0; i <= 6; i++) {
+        const x = marginLeft + chartW * (i / 6);
+        ctx.beginPath(); ctx.moveTo(x, marginTop); ctx.lineTo(x, h - marginBottom); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // ---- Price axis labels ----
+      const priceAxis = document.getElementById("price-axis");
+      priceAxis.innerHTML = "";
+      for (let i = 0; i <= 4; i++) {
+        const price = 4300 - i * 62;
+        const span = document.createElement("span");
+        span.textContent = price;
+        priceAxis.appendChild(span);
+      }
+
+      // ---- Volume label position ----
+      const volLabel = document.getElementById("vol-label");
+      if (volLabel) {
+        volLabel.style.top = (marginTop + chartH + 2) + "px";
+      }
+
+      // ---- Time axis labels ----
+      const timeAxis = document.getElementById("time-axis");
+      timeAxis.innerHTML = "";
+      const timeLabels = ["05-20", "05-21", "05-22", "05-23", "05-24", "05-25", "05-26"];
+      const labelCount = timeLabels.length;
+      for (let i = 0; i < labelCount; i++) {
+        const span = document.createElement("span");
+        span.textContent = timeLabels[i];
+        timeAxis.appendChild(span);
+      }
+
+      const gap = chartW / candles.length;
+      const candleW = Math.max(3, gap * 0.55);
+
+      // ---- Candles ----
+      candles.forEach((c, i) => {
+        const x = marginLeft + gap * i + gap / 2;
+        const yH = marginTop + chartH * (1 - (c.h - minP) / (maxP - minP));
+        const yL = marginTop + chartH * (1 - (c.l - minP) / (maxP - minP));
+        const yO = marginTop + chartH * (1 - (c.o - minP) / (maxP - minP));
+        const yC = marginTop + chartH * (1 - (c.c - minP) / (maxP - minP));
+
+        const color = c.up
+          ? getComputedStyle(document.documentElement).getPropertyValue("--chart-up").trim()
+          : getComputedStyle(document.documentElement).getPropertyValue("--chart-down").trim();
+
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = 1.5;
+
+        // Wick
+        ctx.beginPath(); ctx.moveTo(x, yH); ctx.lineTo(x, yL); ctx.stroke();
+        // Body
+        const bodyTop = Math.min(yO, yC);
+        const bodyH = Math.max(1, Math.abs(yO - yC));
+        ctx.fillRect(x - candleW / 2, bodyTop, candleW, bodyH);
+
+        // Bar numbers on key candles
+        const keyBars = { 0: "1", 4: "5", 8: "9", 12: "13", 16: "17", 19: "20" };
+        if (keyBars[i] !== undefined) {
+          ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--fg-2").trim();
+          ctx.font = "10px " + getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
+          ctx.textAlign = "center";
+          ctx.fillText("#" + keyBars[i], x, yH - 8);
+        }
+      });
+
+      // ---- EMA lines ----
+      function drawEMA(points, colorVar, width) {
+        ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue(colorVar).trim();
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        points.forEach((p, i) => {
+          const x = marginLeft + gap * i + gap / 2;
+          const y = marginTop + chartH * (1 - (p - minP) / (maxP - minP));
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
+      drawEMA(ema10, "--chart-line-2", 1.5);
+      drawEMA(ema20, "--chart-line", 2);
+      drawEMA(ema60, "--chart-line-3", 1.5);
+
+      // ---- Volume bars ----
+      const volTop = marginTop + chartH + 14;
+      candles.forEach((c, i) => {
+        const x = marginLeft + gap * i + gap / 2;
+        const vh = (volumes[i] / maxVol) * volHeight;
+        const color = c.up
+          ? getComputedStyle(document.documentElement).getPropertyValue("--chart-vol-up").trim()
+          : getComputedStyle(document.documentElement).getPropertyValue("--chart-vol-down").trim();
+        ctx.fillStyle = color;
+        ctx.fillRect(x - candleW / 2, volTop + volHeight - vh, candleW, vh);
+      });
+
+      // Volume separator line (dashed)
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--border").trim();
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(marginLeft, volTop - 4); ctx.lineTo(w - marginRight, volTop - 4); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // ---- Trade lines (Canvas-drawn, pixel-accurate) ----
+      const tradeLines = [
+        { price: 4289, label: "Entry 4289", color: "--fg", style: "solid" },
+        { price: 4225, label: "Support 4220-4230", color: "--danger", style: "dashed" },
+        { price: 4306, label: "Breakout 4306", color: "--success", style: "dashed" },
+      ];
+      tradeLines.forEach((tl) => {
+        const y = marginTop + chartH * (1 - (tl.price - minP) / (maxP - minP));
+        const col = getComputedStyle(document.documentElement).getPropertyValue(tl.color).trim();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1;
+        ctx.setLineDash(tl.style === "dashed" ? [4, 4] : []);
+        ctx.beginPath(); ctx.moveTo(marginLeft, y); ctx.lineTo(w - marginRight, y); ctx.stroke();
+        ctx.setLineDash([]);
+        // Label
+        ctx.fillStyle = "rgba(10,14,20,0.92)";
+        ctx.fillRect(w - marginRight - 90, y - 14, 90, 14);
+        ctx.fillStyle = col;
+        ctx.font = "11px " + getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
+        ctx.textAlign = "right";
+        ctx.fillText(tl.label, w - marginRight - 4, y - 3);
+      });
+    }
+
+    // ---- Crosshair + Tooltip ----
+    const crosshair = document.getElementById("crosshair");
+    const crossV = document.getElementById("cross-v");
+    const crossH = document.getElementById("cross-h");
+    const tooltip = document.getElementById("chart-tooltip");
+    const chartWrap = document.getElementById("chart-wrap");
+
+    chartWrap.addEventListener("mousemove", (e) => {
+      const rect = chartWrap.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const w = rect.width;
+      const h = rect.height;
+      const marginLeft = 50;
+      const marginRight = 16;
+      const marginTop = 24;
+      const marginBottom = 48;
+      const volHeight = 72;
+      const chartH = h - marginTop - marginBottom - volHeight;
+      const chartW = w - marginLeft - marginRight;
+
+      if (mx < marginLeft || mx > w - marginRight || my < marginTop || my > h - marginBottom) {
+        crosshair.classList.remove("active");
+        tooltip.classList.remove("active");
+        return;
+      }
+
+      const gap = chartW / candles.length;
+      const idx = Math.min(candles.length - 1, Math.max(0, Math.floor((mx - marginLeft) / gap)));
+      const c = candles[idx];
+      const x = marginLeft + gap * idx + gap / 2;
+      const y = my;
+
+      crossV.style.left = x + "px";
+      crossH.style.top = y + "px";
+      crosshair.classList.add("active");
+
+      const upColor = getComputedStyle(document.documentElement).getPropertyValue("--chart-up").trim();
+      const downColor = getComputedStyle(document.documentElement).getPropertyValue("--chart-down").trim();
+      const changeColor = c.up ? "tt-up" : "tt-down";
+      const changeSign = c.up ? "+" : "";
+      const changeVal = (c.c - c.o).toFixed(1);
+      const changePct = ((c.c - c.o) / c.o * 100).toFixed(2);
+
+      tooltip.innerHTML =
+        '<div class="tt-row"><span class="tt-label">#' + (idx + 1) + '</span><span class="tt-label">Vol ' + volumes[idx] + '</span></div>' +
+        '<div class="tt-row"><span class="tt-label">O</span><span>' + c.o + '</span><span class="tt-label">H</span><span>' + c.h + '</span></div>' +
+        '<div class="tt-row"><span class="tt-label">L</span><span>' + c.l + '</span><span class="tt-label">C</span><span class="' + changeColor + '">' + c.c + '</span></div>' +
+        '<div class="tt-row"><span class="tt-label">Change</span><span class="' + changeColor + '">' + changeSign + changeVal + ' (' + changeSign + changePct + '%)</span></div>';
+      tooltip.classList.add("active");
+    });
+
+    chartWrap.addEventListener("mouseleave", () => {
+      crosshair.classList.remove("active");
+      tooltip.classList.remove("active");
+    });
+
+    /* ===========================================================
+       Model Selector Dropdown
+       =========================================================== */
+    (function () {
+      const wrap = document.getElementById("model-select-wrap");
+      const trigger = document.getElementById("model-trigger");
+      const dropdown = document.getElementById("model-dropdown");
+      const label = document.getElementById("model-label");
+      const items = dropdown.querySelectorAll(".dd-item");
+
+      function open() {
+        dropdown.classList.add("open");
+        trigger.setAttribute("aria-expanded", "true");
+      }
+      function close() {
+        dropdown.classList.remove("open");
+        trigger.setAttribute("aria-expanded", "false");
+      }
+      function toggle() {
+        dropdown.classList.contains("open") ? close() : open();
+      }
+
+      trigger.addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
+      trigger.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+        if (e.key === "Escape") close();
+      });
+
+      items.forEach((item) => {
+        item.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const model = item.dataset.model;
+          const name = item.querySelector(".dd-name").textContent;
+          if (model === "custom") {
+            showToast("请在设置页面配置自定义模型", "info");
+            close();
+            return;
+          }
+          items.forEach((i) => {
+            i.classList.remove("active");
+            i.setAttribute("aria-selected", "false");
+          });
+          item.classList.add("active");
+          item.setAttribute("aria-selected", "true");
+          label.textContent = name;
+          showToast("已切换模型: " + name, "ok");
+          close();
+        });
+      });
+
+      document.addEventListener("click", (e) => {
+        if (!wrap.contains(e.target)) close();
+      });
+    })();
+
+    /* ===========================================================
+       Settings button → open settings page
+       =========================================================== */
+    document.getElementById("header-settings-btn").addEventListener("click", () => {
+      window.open("trading-settings-v2.html", "_blank");
+    });
+
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+  </script>
+</body>
+</html>

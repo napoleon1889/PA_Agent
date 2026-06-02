@@ -19,9 +19,11 @@ class AnalysisService:
         self,
         orchestrator: "TwoStageOrchestrator" | None = None,
         data_service: "DataService" | None = None,
+        ledger: object | None = None,
     ) -> None:
         self._orch = orchestrator
         self._data_service = data_service
+        self._ledger = ledger
 
     async def submit(
         self,
@@ -167,6 +169,21 @@ class AnalysisService:
                 _put({"event": "stage1_result", **record.stage1_diagnosis})
             if record.stage2_decision:
                 _put({"event": "stage2_decision", **record.stage2_decision})
+
+        # Update ledger with token usage
+        if self._ledger is not None:
+            usage = record.usage_total
+            if usage and isinstance(usage, dict) and (usage.get("prompt_tokens") or usage.get("completion_tokens")):
+                try:
+                    from pa_agent.ai.deepseek_client import AIUsage
+                    self._ledger.add(AIUsage(
+                        prompt_tokens=usage.get("prompt_tokens", 0),
+                        cached_prompt_tokens=usage.get("cached_prompt_tokens", 0),
+                        completion_tokens=usage.get("completion_tokens", 0),
+                        total_tokens=usage.get("total_tokens", 0),
+                    ))
+                except Exception:
+                    pass  # ledger update failure should not break the flow
 
         _put({"event": "done"})
         _put(None)
