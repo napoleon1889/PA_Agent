@@ -57,3 +57,33 @@ async def submit(request: Request, req: SubmitRequest) -> StreamingResponse:
         _event_stream(),
         media_type="text/event-stream",
     )
+
+
+class FollowupRequest(BaseModel):
+    """Request body for follow-up chat."""
+
+    text: str
+
+
+@router.post("/followup")
+async def followup(request: Request, req: FollowupRequest) -> StreamingResponse:
+    """Send a follow-up message and receive the reply via SSE."""
+    service: AnalysisService | None = getattr(
+        request.app.state, "analysis_service", None
+    )
+    if service is None:
+        raise HTTPException(
+            status_code=503, detail="Analysis service not initialized"
+        )
+
+    async def _event_stream() -> AsyncIterator[str]:
+        async for event in service.followup(
+            req.text,
+            is_disconnected=request.is_disconnected,
+        ):
+            yield f"event: {event['event']}\ndata: {json.dumps(event)}\n\n"
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+    )

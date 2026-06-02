@@ -326,7 +326,7 @@
   </div>
 
   <script type="module">
-    import { fetchSnapshot, submitAnalysis as apiSubmitAnalysis, fetchSettings, saveSettings, fetchLedger } from "/static/js/api.js";
+    import { fetchSnapshot, submitAnalysis as apiSubmitAnalysis, fetchSettings, saveSettings, fetchLedger, submitFollowup } from "/static/js/api.js";
     import { createStream } from "/static/js/stream.js";
 
     const { createApp, ref, computed, onMounted, onUnmounted, watch, nextTick } = Vue;
@@ -825,10 +825,50 @@
           }
         }
 
-        function sendFollowup() {
+        async function sendFollowup() {
           if (!followupText.value.trim()) return;
-          showToast("追问功能暂未实现", "info");
+          const text = followupText.value.trim();
           followupText.value = "";
+
+          try {
+            const res = await submitFollowup(text);
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            let replyText = "";
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split("\n");
+              buffer = lines.pop() || "";
+              for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                if (line.startsWith("data: ")) {
+                  try {
+                    const data = JSON.parse(line.slice(6));
+                    if (data.event === "followup_reasoning") {
+                      reasoningText.value += data.text;
+                    } else if (data.event === "followup_content") {
+                      replyText += data.text;
+                    } else if (data.event === "followup_reply") {
+                      replyText = data.content;
+                    } else if (data.event === "error") {
+                      showToast(data.message || "追问失败", "warn");
+                    } else if (data.event === "done") {
+                      if (replyText) {
+                        streamMessages.value.push({ title: "追问 · " + text.slice(0, 20), text: replyText });
+                      }
+                    }
+                  } catch (err) { console.warn("SSE parse error:", err); }
+                }
+              }
+            }
+          } catch (e) {
+            console.error("Followup failed:", e);
+            showToast("追问失败", "warn");
+          }
         }
 
         async function saveAndClose() {

@@ -36,6 +36,10 @@ def main(host: str = "0.0.0.0", port: int = 8080) -> None:
         orchestrator=orchestrator,
         data_service=data_service,
         ledger=ctx.ledger,
+        client=ctx.client,
+        assembler=ctx.assembler,
+        pending_writer=ctx.pending_writer,
+        settings=ctx.settings,
     )
     app = create_app(data_service=data_service, analysis_service=analysis_service, ledger=ctx.ledger)
     uvicorn.run(app, host=host, port=port)

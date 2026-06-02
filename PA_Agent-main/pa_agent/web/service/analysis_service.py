@@ -20,11 +20,20 @@ class AnalysisService:
         orchestrator: "TwoStageOrchestrator" | None = None,
         data_service: "DataService" | None = None,
         ledger: object | None = None,
+        client: object | None = None,
+        assembler: object | None = None,
+        pending_writer: object | None = None,
+        settings: object | None = None,
     ) -> None:
         self._orch = orchestrator
         self._data_service = data_service
         self._ledger = ledger
+        self._client = client
+        self._assembler = assembler
+        self._pending_writer = pending_writer
+        self._settings = settings
         self._previous_record: "pa_agent.records.schema.AnalysisRecord | None" = None
+        self._chat_session: object | None = None
 
     @property
     def previous_record(self) -> "pa_agent.records.schema.AnalysisRecord | None":
@@ -202,7 +211,106 @@ class AnalysisService:
         # Store successful record for incremental analysis
         if not record.exception and record.stage2_decision:
             self._previous_record = record
+            # Create chat session for follow-up
+            if self._client is not None:
+                try:
+                    from pa_agent.orchestrator.free_chat import FreeChatSession
+                    self._chat_session = FreeChatSession(
+                        base_record=record,
+                        client=self._client,
+                        assembler=self._assembler,
+                        pending_writer=self._pending_writer,
+                        ledger=self._ledger,
+                        settings=self._settings,
+                    )
+                except Exception:
+                    pass  # chat session creation failure should not break the flow
 
+        _put({"event": "done"})
+        _put(None)
+
+    async def followup(
+        self,
+        text: str,
+        *,
+        cancel_check_interval: float = 0.5,
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+    ) -> AsyncIterator[dict]:
+        """Yield SSE-compatible events from a follow-up chat turn."""
+        if self._chat_session is None:
+            yield {"event": "error", "message": "No active analysis record — submit an analysis first"}
+            return
+
+        event_queue: asyncio.Queue[dict | None] = asyncio.Queue()
+        cancel_token = CancelToken()
+        loop = asyncio.get_running_loop()
+
+        # Start cancel watcher
+        watcher_task = asyncio.create_task(
+            self._cancel_watcher(cancel_token, is_disconnected, cancel_check_interval)
+        )
+
+        # Run chat in executor
+        executor_task = loop.run_in_executor(
+            None,
+            self._run_followup_sync,
+            text,
+            cancel_token,
+            event_queue,
+            loop,
+        )
+
+        try:
+            while True:
+                event = await event_queue.get()
+                if event is None:
+                    break
+                yield event
+        finally:
+            cancel_token.set()
+            watcher_task.cancel()
+            try:
+                await watcher_task
+            except asyncio.CancelledError:
+                pass
+            if not executor_task.done():
+                executor_task.cancel()
+            try:
+                await executor_task
+            except asyncio.CancelledError:
+                pass
+
+    def _run_followup_sync(
+        self,
+        text: str,
+        cancel_token: CancelToken,
+        event_queue: asyncio.Queue,
+        loop: asyncio.AbstractEventLoop,
+    ) -> None:
+        """Run FreeChatSession.send() in a thread and push events to the async queue."""
+
+        def _put(item: dict) -> None:
+            loop.call_soon_threadsafe(event_queue.put_nowait, item)
+
+        def _on_reasoning(chunk: str) -> None:
+            _put({"event": "followup_reasoning", "text": chunk})
+
+        def _on_content(chunk: str) -> None:
+            _put({"event": "followup_content", "text": chunk})
+
+        try:
+            reply = self._chat_session.send(
+                text,
+                cancel_token=cancel_token,
+                on_reasoning_token=_on_reasoning,
+                on_content_token=_on_content,
+            )
+        except Exception as exc:
+            _put({"event": "error", "type": "unexpected", "message": str(exc)})
+            _put(None)
+            return
+
+        _put({"event": "followup_reply", "content": reply.content})
         _put({"event": "done"})
         _put(None)
 
