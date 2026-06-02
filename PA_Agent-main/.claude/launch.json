@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "pa-agent-web",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "pa_agent.web"],
+      "port": 8081
+    }
+  ]
+}

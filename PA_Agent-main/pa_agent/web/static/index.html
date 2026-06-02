@@ -12,39 +12,48 @@
     <main class="app">
       <!-- ====== Header ====== -->
       <header class="app-header">
-        <div class="brand">PA Agent</div>
+        <div class="brand-wrap" style="display:flex;align-items:center;gap:8px;">
+          <span class="status-dot" :class="statusDotClass"></span>
+          <div class="brand">PA Agent</div>
+        </div>
         <div class="brand-subtitle">Trading Terminal · 分析仅供参考，不构成投资建议</div>
-        <span class="pill green">{{ modelLabel }}</span>
-        <span class="pill" style="cursor:pointer;" @click="showSettingsModal=true">设置</span>
+        <span class="pill green" style="cursor:pointer;" @click="showModelDropdown=!showModelDropdown">
+          {{ modelLabel }} ▾
+        </span>
+        <span class="pill" style="cursor:pointer;" @click="showSettingsModal=true">⚙ 设置</span>
       </header>
 
       <!-- ====== Flow Bar ====== -->
       <section class="flow-bar" aria-label="分析流程">
         <div class="steps">
-          <div class="step" :class="{done: flowStep>=0, active: flowStep===0}">
+          <div class="step" :class="{done: flowStep>=1, active: flowStep===0, error: appState==='error' && flowStep===0}">
+            <div class="step-connector"></div>
             <span class="dot"></span>
             <span class="step-name">数据</span>
             <span class="step-caption">{{ dataSourceStatus }}</span>
           </div>
-          <div class="step" :class="{done: flowStep>=1, active: flowStep===1}">
+          <div class="step" :class="{done: flowStep>=2, active: flowStep===1, error: appState==='error' && flowStep===1}">
+            <div class="step-connector"></div>
             <span class="dot"></span>
             <span class="step-name">快照</span>
             <span class="step-caption">{{ snapshotStatus }}</span>
           </div>
-          <div class="step" :class="{done: flowStep>=2, active: flowStep===2}">
+          <div class="step" :class="{done: flowStep>=3, active: flowStep===2, error: appState==='error' && flowStep===2}">
+            <div class="step-connector"></div>
             <span class="dot"></span>
             <span class="step-name">诊断</span>
             <span class="step-caption">{{ stage1Status }}</span>
           </div>
-          <div class="step" :class="{done: flowStep>=3, active: flowStep===3}">
+          <div class="step" :class="{done: flowStep>=4, active: flowStep===3, error: appState==='error' && flowStep===3}">
+            <div class="step-connector"></div>
             <span class="dot"></span>
             <span class="step-name">决策</span>
             <span class="step-caption">{{ stage2Status }}</span>
           </div>
-          <div class="step" :class="{done: flowStep>=4, active: flowStep===4}">
+          <div class="step" :class="{done: flowStep>=5, active: flowStep===4}">
             <span class="dot"></span>
             <span class="step-name">追问</span>
-            <span class="step-caption">可继续分析</span>
+            <span class="step-caption">{{ flowStep>=5 ? '可继续分析' : '等待完成' }}</span>
           </div>
         </div>
         <div class="state-switcher">
@@ -124,15 +133,20 @@
         <!-- AI Panel -->
         <aside class="ai-panel">
           <nav class="tabs" aria-label="AI 侧栏">
-            <button class="tab" :class="{active: aiView==='live'}" @click="aiView='live'">实时</button>
-            <button class="tab" :class="{active: aiView==='decision'}" @click="aiView='decision'">决策</button>
-            <button class="tab" :class="{active: aiView==='raw'}" @click="aiView='raw'">原始</button>
+            <button class="tab" :class="{active: aiView==='live'}" @click="aiView='live'"><span class="tab-icon">📡</span>实时</button>
+            <button class="tab" :class="{active: aiView==='decision'}" @click="aiView='decision'"><span class="tab-icon">🎯</span>决策</button>
+            <button class="tab" :class="{active: aiView==='raw'}" @click="aiView='raw'"><span class="tab-icon">{}</span>原始</button>
           </nav>
 
           <div class="summary-strip" v-if="decision">
             <div class="metric primary">
               <span class="label">最终动作</span>
-              <span class="value">{{ decision.order_direction || '等待' }}</span>
+              <span class="value">
+                <span class="dir-arrow" :class="decision.order_direction?.includes('多') ? 'up' : (decision.order_direction?.includes('空') ? 'down' : '')">
+                  {{ decision.order_direction?.includes('多') ? '↑' : (decision.order_direction?.includes('空') ? '↓' : '') }}
+                </span>
+                {{ decision.order_direction || '等待' }}
+              </span>
             </div>
             <div class="metric">
               <span class="label">订单类型</span>
@@ -144,11 +158,11 @@
             </div>
             <div class="metric">
               <span class="label">止盈价</span>
-              <span class="value">{{ decision.take_profit_price || '--' }}</span>
+              <span class="value up">{{ decision.take_profit_price || '--' }}</span>
             </div>
             <div class="metric">
               <span class="label">止损价</span>
-              <span class="value">{{ decision.stop_loss_price || '--' }}</span>
+              <span class="value down">{{ decision.stop_loss_price || '--' }}</span>
             </div>
           </div>
           <div class="summary-strip" v-else-if="analyzing">
@@ -169,15 +183,20 @@
             <div class="decision-layout" v-if="aiView==='decision'">
               <section class="section">
                 <div class="section-title">
-                  <span>决策摘要</span>
-                  <span class="pill" :class="decisionPillClass">{{ decision?.order_direction || 'Wait' }}</span>
+                  <span>🎯 决策摘要</span>
+                  <span class="confidence-badge" :class="decision?.order_direction?.includes('多') ? 'long' : (decision?.order_direction?.includes('空') ? 'short' : 'neutral')" v-if="decision">
+                    <span class="badge-arrow">{{ decision?.order_direction?.includes('多') ? '↑' : (decision?.order_direction?.includes('空') ? '↓' : '–') }}</span>
+                    {{ decision?.order_direction || 'Wait' }}
+                    <span class="badge-pct">{{ decision?.confidence ? decision.confidence + '%' : '' }}</span>
+                  </span>
+                  <span class="pill" :class="decisionPillClass" v-else>{{ decision?.order_direction || 'Wait' }}</span>
                 </div>
                 <div class="decision-list" v-if="decision">
                   <div class="decision-row"><span class="key">订单类型</span><span class="val">{{ decision.order_type }}</span></div>
-                  <div class="decision-row"><span class="key">交易方向</span><span class="val">{{ decision.order_direction }}</span></div>
+                  <div class="decision-row"><span class="key">交易方向</span><span class="val" :class="decision.order_direction?.includes('多') ? 'up' : (decision.order_direction?.includes('空') ? 'down' : '')">{{ decision.order_direction }}</span></div>
                   <div class="decision-row"><span class="key">入场价格</span><span class="val">{{ decision.entry_price }}</span></div>
-                  <div class="decision-row"><span class="key">止盈价格</span><span class="val">{{ decision.take_profit_price }}</span></div>
-                  <div class="decision-row"><span class="key">止损价格</span><span class="val">{{ decision.stop_loss_price }}</span></div>
+                  <div class="decision-row"><span class="key">止盈价格</span><span class="val up">{{ decision.take_profit_price }}</span></div>
+                  <div class="decision-row"><span class="key">止损价格</span><span class="val down">{{ decision.stop_loss_price }}</span></div>
                 </div>
                 <div class="decision-list" v-else>
                   <div class="decision-row"><span class="key">状态</span><span class="val">暂无决策</span></div>
@@ -186,13 +205,13 @@
 
               <section class="section">
                 <div class="section-title">
-                  <span>分析过程</span>
+                  <span>🧠 分析过程</span>
                   <span class="pill blue">AI</span>
                 </div>
-                <div v-if="reasoningText" style="padding:12px;color:var(--fg-2);font-size:12px;line-height:1.7;white-space:pre-wrap;">
-                  {{ reasoningText }}
-                </div>
-                <div v-else style="padding:12px;color:var(--fg-3);font-size:12px;">
+                <ul class="reasoning-list" v-if="reasoningText">
+                  <li v-for="(line, i) in reasoningLines" :key="i">{{ line }}</li>
+                </ul>
+                <div v-else style="padding:16px;color:var(--fg-3);font-size:12px;">
                   点击「提交分析」开始 AI 分析...
                 </div>
               </section>
@@ -201,9 +220,14 @@
             <!-- Live Stream View -->
             <div class="stream-block" v-if="aiView==='live'">
               <div class="stream-card" v-for="(msg, idx) in streamMessages" :key="idx">
-                <strong>{{ msg.title }}</strong><br />{{ msg.text }}
+                <div class="sc-header">
+                  <span class="sc-dot" :class="msg.title?.includes('阶段一') ? 'stage1' : (msg.title?.includes('阶段二') ? 'stage2' : 'followup')"></span>
+                  <span class="sc-title">{{ msg.title }}</span>
+                  <span class="sc-time">{{ msg.time || '' }}</span>
+                </div>
+                <div class="sc-body">{{ msg.text }}</div>
               </div>
-              <div v-if="streamMessages.length===0" style="color:var(--fg-3);font-size:12px;padding:12px;">
+              <div v-if="streamMessages.length===0" style="color:var(--fg-3);font-size:12px;padding:16px;">
                 暂无实时消息
               </div>
             </div>
@@ -224,11 +248,17 @@
 
       <!-- ====== Status Bar ====== -->
       <footer class="statusbar">
-        <span>{{ statusText }}</span>
         <span>
-          上下文
+          <span class="status-dot" :class="statusDotClass"></span>
+          {{ statusText }}
+        </span>
+        <span class="status-right">
+          <span class="pill" style="font-size:11px;height:20px;padding:0 8px;">{{ settings.last_data_source || '--' }}</span>
+          <span style="margin-left:12px;">上下文</span>
           <span class="progress">
-            <span class="progress-track"><span class="progress-fill" :style="{width: tokenPct+'%'}"></span></span>
+            <span class="progress-track">
+              <span class="progress-fill" :class="progressClass" :style="{width: tokenPct+'%'}"></span>
+            </span>
             <span>{{ tokenText }}</span>
           </span>
         </span>
@@ -358,6 +388,7 @@
         const showSettingsModal = ref(false);
         const showApiKey = ref(false);
         const showRqKey = ref(false);
+        const showModelDropdown = ref(false);
         const settings = ref({
           // provider
           provider_model: "",
@@ -432,6 +463,24 @@
         const tokenText = ref("0% · 0 / 2,000,000");
 
         const rawJson = computed(() => JSON.stringify(decision.value || { status: "waiting" }, null, 2));
+
+        const reasoningLines = computed(() => {
+          if (!reasoningText.value) return [];
+          return reasoningText.value.split('\n').filter(l => l.trim());
+        });
+
+        const statusDotClass = computed(() => {
+          if (appState.value === 'error') return 'offline';
+          if (frame.value && settings.value.last_data_source) return 'online';
+          return 'unknown';
+        });
+
+        const progressClass = computed(() => {
+          const pct = tokenPct.value;
+          if (pct >= 80) return 'danger';
+          if (pct >= 60) return 'warn';
+          return '';
+        });
 
         function showToast(msg, type = "ok") {
           toastMsg.value = msg;
@@ -737,10 +786,12 @@
                     if (ev === "stage1_reasoning" || ev === "stage1_content" || ev === "stage2_reasoning" || ev === "stage2_content") {
                       if (data.text) reasoningText.value += data.text + "\n";
                     } else if (ev === "stage1_result") {
-                      streamMessages.value.push({ title: "阶段一 · 市场诊断", text: JSON.stringify(data) });
+                      const now = new Date();
+                      streamMessages.value.push({ title: "阶段一 · 市场诊断", text: JSON.stringify(data), time: `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`, stage: '1' });
                     } else if (ev === "stage2_decision") {
-                      decision.value = data;
-                      streamMessages.value.push({ title: "阶段二 · 交易决策", text: JSON.stringify(data) });
+                      decision.value = data.decision || data;
+                      const now = new Date();
+                      streamMessages.value.push({ title: "阶段二 · 交易决策", text: JSON.stringify(data), time: `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`, stage: '2' });
                     }
                   } catch (err) { console.warn("SSE parse error:", err); }
                 }
@@ -805,7 +856,7 @@
                     } else if (ev === "stage1_result") {
                       streamMessages.value.push({ title: "增量 · 市场诊断", text: JSON.stringify(data) });
                     } else if (ev === "stage2_decision") {
-                      decision.value = data;
+                      decision.value = data.decision || data;
                       streamMessages.value.push({ title: "增量 · 交易决策", text: JSON.stringify(data) });
                     }
                   } catch (err) { console.warn("SSE parse error:", err); }
@@ -990,11 +1041,12 @@
           klineCanvas, chartWrap, priceAxis, timeAxis, crosshair, crossV, crossH, tooltip,
           frame, analyzing, decision, reasoningText, appState, aiView, isLive, waitForClose,
           flowStep, streamMessages, followupText, showSettingsModal, settings,
-          showApiKey, showRqKey,
+          showApiKey, showRqKey, showModelDropdown,
           toastMsg, toastType, toastShow,
           barCount, lastClose, lastEma20, decisionPillClass,
           dataSourceStatus, snapshotStatus, stage1Status, stage2Status,
           statusText, tokenPct, tokenText, rawJson, modelLabel,
+          reasoningLines, statusDotClass, progressClass,
           showToast, setState, fetchData, submitAnalysis, submitIncremental, toggleLive, sendFollowup, saveAndClose,
         };
       }
