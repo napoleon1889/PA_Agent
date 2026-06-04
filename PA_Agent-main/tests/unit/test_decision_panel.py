@@ -126,6 +126,38 @@ def test_panel_trading_decision_updates_front_action_summary(panel: DecisionPane
     assert "跌破 1210" in panel._action_invalidation.text()
 
 
+def test_panel_trading_decision_promotes_entry_and_take_profit(panel: DecisionPanel):
+    """Entry and take-profit prices should be prominent in the front action card."""
+    data = _valid_no_order()
+    data["decision"].update(
+        {
+            "order_type": "限价单",
+            "order_direction": "做多",
+            "entry_price": 1215.0,
+            "take_profit_price": 1225.0,
+            "stop_loss_price": 1210.0,
+            "reasoning": "突破后回踩确认。",
+        }
+    )
+
+    panel.set_decision(data["decision"], diagnosis_summary=data.get("diagnosis_summary"))
+
+    assert panel._action_entry_card.isVisible()
+    assert panel._action_take_profit_card.isVisible()
+    assert panel._action_entry_value.text() == "1215"
+    assert panel._action_take_profit_value.text() == "1225"
+
+
+def test_panel_no_order_hides_prominent_trade_prices(panel: DecisionPanel):
+    """No-order decisions must not show stale prominent entry/take-profit prices."""
+    data = _valid_no_order()
+
+    panel.set_decision(data["decision"], diagnosis_summary=data.get("diagnosis_summary"))
+
+    assert not panel._action_entry_card.isVisible()
+    assert not panel._action_take_profit_card.isVisible()
+
+
 def test_panel_details_scroll_when_content_is_taller_than_view(panel: DecisionPanel, qapp):
     """Decision details remain reachable instead of being clipped by the tab height."""
     data = _valid_no_order()

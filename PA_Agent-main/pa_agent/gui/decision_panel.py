@@ -224,6 +224,40 @@ class DecisionPanel(QWidget):
 
         return row, key_lbl, val_lbl
 
+    def _create_price_highlight_card(
+        self, title: str, accent: str
+    ) -> tuple[QFrame, QLabel]:
+        card = QFrame()
+        card.setFrameShape(QFrame.Shape.NoFrame)
+        card.setStyleSheet(
+            "QFrame {"
+            "  background-color: #161b22;"
+            f"  border: 1px solid {accent};"
+            "  border-radius: 8px;"
+            "}"
+        )
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(12, 8, 12, 10)
+        layout.setSpacing(2)
+
+        title_lbl = QLabel(title)
+        title_lbl.setStyleSheet(
+            f"font-size: 12px; font-weight: bold; color: {accent};"
+        )
+
+        value_lbl = QLabel("—")
+        value_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        value_lbl.setStyleSheet(
+            "font-size: 22px; font-weight: 900; color: #e6edf3;"
+            "font-family: 'Microsoft YaHei UI', 'Segoe UI', monospace;"
+        )
+        value_lbl.setMinimumHeight(28)
+        value_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        layout.addWidget(title_lbl)
+        layout.addWidget(value_lbl)
+        return card, value_lbl
+
     def _add_decision_row(self, key: str, val: str = "—") -> QLabel:
         row, _, val_lbl = self._create_decision_row(key, val)
         self._decision_list.addWidget(row)
@@ -372,10 +406,21 @@ class DecisionPanel(QWidget):
         self._action_title.setWordWrap(True)
         action_layout.addWidget(self._action_title, 0, 0, 1, 4)
 
+        (
+            self._action_entry_card,
+            self._action_entry_value,
+        ) = self._create_price_highlight_card("入场价格", "#58a6ff")
+        (
+            self._action_take_profit_card,
+            self._action_take_profit_value,
+        ) = self._create_price_highlight_card("止盈目标", "#3fb950")
+        action_layout.addWidget(self._action_entry_card, 1, 0, 1, 2)
+        action_layout.addWidget(self._action_take_profit_card, 1, 2, 1, 2)
+
         self._action_reason = QLabel("提交分析后，这里会优先显示可执行结论。")
         self._action_reason.setStyleSheet("font-size: 13px; color: #c9d1d9;")
         self._action_reason.setWordWrap(True)
-        action_layout.addWidget(self._action_reason, 1, 0, 1, 4)
+        action_layout.addWidget(self._action_reason, 2, 0, 1, 4)
 
         self._action_trigger = QLabel("等待条件：—")
         self._action_invalidation = QLabel("失效条件：—")
@@ -389,7 +434,7 @@ class DecisionPanel(QWidget):
                 "border-radius: 6px;"
             )
             lbl.setWordWrap(True)
-            action_layout.addWidget(lbl, 2, idx)
+            action_layout.addWidget(lbl, 3, idx)
         action_layout.setColumnStretch(0, 1)
         action_layout.setColumnStretch(1, 1)
         action_layout.setColumnStretch(2, 1)
@@ -516,6 +561,22 @@ class DecisionPanel(QWidget):
         if not text:
             return "—"
         return text if len(text) <= max_chars else text[: max_chars - 1] + "…"
+
+    def _format_price_value(self, value: object) -> str:
+        if value is None or value == "":
+            return "—"
+        try:
+            return f"{float(value):.5g}"
+        except (TypeError, ValueError):
+            return str(value)
+
+    def _set_action_price_highlights(
+        self, entry: object, take_profit: object, *, visible: bool
+    ) -> None:
+        self._action_entry_value.setText(self._format_price_value(entry))
+        self._action_take_profit_value.setText(self._format_price_value(take_profit))
+        self._action_entry_card.setVisible(visible)
+        self._action_take_profit_card.setVisible(visible)
 
     def _set_action_summary(
         self,
@@ -650,6 +711,7 @@ class DecisionPanel(QWidget):
         self._row_order_type.setText(str(order_type))
 
         if order_type == _NO_ORDER:
+            self._set_action_price_highlights(None, None, visible=False)
             self._row_direction.setText("等待")
             self._set_pill_style(self._left_pill, "wait", "WAIT")
             self._row_trigger.setText(str(trigger) if trigger != "—" else "无")
@@ -683,13 +745,14 @@ class DecisionPanel(QWidget):
             entry = decision.get("entry_price")
             tp = decision.get("take_profit_price")
             sl = decision.get("stop_loss_price")
+            self._set_action_price_highlights(entry, tp, visible=True)
 
             price_text = (
-                (f"入场 {entry:.5g}" if entry is not None else "入场 —")
+                (f"入场 {self._format_price_value(entry)}" if entry is not None else "入场 —")
                 + " / "
-                + (f"止盈 {tp:.5g}" if tp is not None else "止盈 —")
+                + (f"止盈 {self._format_price_value(tp)}" if tp is not None else "止盈 —")
                 + " / "
-                + (f"止损 {sl:.5g}" if sl is not None else "止损 —")
+                + (f"止损 {self._format_price_value(sl)}" if sl is not None else "止损 —")
             )
             self._row_prices.setText(price_text)
 
@@ -787,6 +850,7 @@ class DecisionPanel(QWidget):
         self._action_trigger.setText("等待条件：—")
         self._action_invalidation.setText("失效条件：—")
         self._action_next_bar.setText("下一根：—")
+        self._set_action_price_highlights(None, None, visible=False)
 
         self._row_order_type.setText("—")
         self._row_direction.setText("—")

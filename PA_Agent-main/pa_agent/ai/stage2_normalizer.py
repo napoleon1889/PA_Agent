@@ -44,7 +44,23 @@ def _section14_violated(trace: Any) -> bool:
         if not isinstance(item, dict):
             continue
         nid = str(item.get("node_id", "")).strip()
-        if nid.startswith("14") and str(item.get("answer", "")).strip() == "是":
+        if not nid.startswith("14"):
+            continue
+        answer = str(item.get("answer", "")).strip()
+        reason = str(item.get("reason", "") or "")
+        pass_tokens = (
+            "未触犯",
+            "未违反",
+            "未触发",
+            "不存在触犯",
+            "无禁止",
+            "全部通过",
+            "均通过",
+        )
+        if answer == "是" and any(token in reason for token in pass_tokens):
+            item["answer"] = "否"
+            return False
+        if answer == "是":
             return True
     return False
 

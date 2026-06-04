@@ -340,6 +340,67 @@ def test_coerce_decision_when_103_no_but_prices_remain() -> None:
     assert isinstance(result, Ok)
 
 
+def test_section14_pass_reason_does_not_coerce_trade_to_no_order() -> None:
+    """Regression: §14 answer typo with pass reason must not erase a valid trade."""
+    payload = {
+        "decision": {
+            "order_direction": "做多",
+            "order_type": "限价单",
+            "entry_price": 1179,
+            "entry_basis_bar": None,
+            "entry_basis_extreme": None,
+            "entry_rule": None,
+            "take_profit_price": 1185,
+            "stop_loss_price": 1177,
+            "reasoning": "区间下边界限价买入",
+            "diagnosis_confidence": 70,
+            "diagnosis_confidence_reasoning": "t",
+            "trade_confidence": 38,
+            "trade_confidence_reasoning": "t",
+            "estimated_win_rate": 47,
+            "estimated_win_rate_reasoning": "t",
+            "key_factors": [],
+            "watch_points": [],
+            "risk_assessment": "t",
+            "invalidation_condition": "t",
+        },
+        "diagnosis_summary": {
+            "cycle_position": "trading_range",
+            "direction": "neutral",
+            "key_signals": [],
+        },
+        "decision_trace": [
+            {
+                "node_id": "10.3",
+                "question": "交易者方程是否通过？",
+                "answer": "是",
+                "reason": "0.47×6 > 0.53×2，方程通过",
+                "bar_range": "K8-K1",
+            },
+            {
+                "node_id": "14",
+                "section": "禁止行为清单",
+                "question": "是否触犯禁止行为？",
+                "answer": "是",
+                "reason": "未触犯任何禁止条款，§14全部通过",
+                "bar_range": "全局",
+            },
+        ],
+        "terminal": {
+            "node_id": "11.3",
+            "outcome": "trade",
+            "label": "区间下边界限价买入",
+        },
+    }
+
+    out = normalize_stage2(payload, decision_stance="aggressive")
+
+    assert out["decision"]["order_type"] == "限价单"
+    assert out["decision"]["entry_price"] == 1179
+    assert out["terminal"]["outcome"] == "trade"
+    assert out["decision_trace"][1]["answer"] == "否"
+
+
 def test_signal_bar_bumped_when_same_seq_as_entry() -> None:
     obj = {
         "decision": {
