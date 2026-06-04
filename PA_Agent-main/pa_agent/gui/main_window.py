@@ -133,6 +133,7 @@ class _AnalysisWorker(QThread):
             OrchestratorEvent.Stage2Done: "阶段二完成",
             OrchestratorEvent.RecordSaved: "记录已保存",
             OrchestratorEvent.Cancelled: "已取消",
+            OrchestratorEvent.InsufficientData: "数据不足",
             OrchestratorEvent.Stage1Failed: "阶段一失败",
             OrchestratorEvent.Stage2Failed: "阶段二失败",
         }

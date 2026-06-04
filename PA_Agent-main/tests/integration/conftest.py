@@ -169,6 +169,7 @@ def make_reply(content_dict: dict) -> MagicMock:
 
 def make_frame() -> KlineFrame:
     """Build a minimal KlineFrame for testing."""
+    n = 25
     bars = tuple(
         KlineBar(
             seq=i + 1,
@@ -180,11 +181,11 @@ def make_frame() -> KlineFrame:
             volume=100.0,
             closed=(i > 0),
         )
-        for i in range(5)
+        for i in range(n)
     )
     indicators = IndicatorBundle(
-        ema10=tuple([2000.0] * 5), ema20=tuple([2000.0] * 5), ema60=tuple([2000.0] * 5),
-        atr14=tuple([10.0] * 5),
+        ema10=tuple([2000.0] * n), ema20=tuple([2000.0] * n), ema60=tuple([2000.0] * n),
+        atr14=tuple([10.0] * n),
     )
     return KlineFrame(
         symbol="XAUUSD",
