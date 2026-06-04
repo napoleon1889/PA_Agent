@@ -14,11 +14,16 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
-from PyQt6.QtCore import QEvent, Qt, QTimer
+from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
 
 from pa_agent.gui.widgets.candle_item import CandleItem
 from pa_agent.gui.widgets.overlay_lines import OverlayLines
 from pa_agent.gui.widgets.seq_label_item import SeqLabelItem
+from pa_agent.gui.support_resistance import (
+    StructureLevel,
+    filter_levels_near_price,
+    format_level,
+)
 from pa_agent.util.trade_metrics import is_long_direction
 
 if TYPE_CHECKING:
@@ -38,6 +43,8 @@ _FIT_VISIBLE_BARS = 24
 _AXIS_RESIZE_MIN_WIDTH = 40
 _AXIS_RESIZE_EDGE_PX = 8
 _VOL_WIDTH = 0.6
+_SUPPORT_COLOR = (56, 189, 248, 170)
+_RESISTANCE_COLOR = (251, 191, 36, 170)
 
 
 class _TimeAxisItem(pg.AxisItem):
@@ -140,6 +147,8 @@ class ChartWidget(pg.GraphicsLayoutWidget):
         Optional Qt parent widget.
     """
 
+    bar_hovered = pyqtSignal(str)
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent=parent)
 
@@ -187,6 +196,10 @@ class ChartWidget(pg.GraphicsLayoutWidget):
         self._ema10_line: pg.PlotDataItem | None = None
         self._ema60_line: pg.PlotDataItem | None = None
         self._overlay = OverlayLines()
+        self._structure_levels: list[StructureLevel] = []
+        self._structure_items: list[pg.GraphicsItem] = []
+        self._structure_labels: list[tuple[pg.TextItem, float]] = []
+        self._structure_range_conn = None
         self._pending_decision: dict | None = None
         self._direction_items: list[pg.GraphicsItem] = []
         self._seq_label_font_pt: int = 7
@@ -197,6 +210,7 @@ class ChartWidget(pg.GraphicsLayoutWidget):
         self._axis_resizing: bool = False
         self._axis_drag_origin_x: float = 0.0
         self._axis_drag_origin_w: float = 0.0
+        self._last_hover_summary: str = ""
 
         # Crosshair + Tooltip (price plot only)
         crosshair_pen = pg.mkPen(
@@ -341,6 +355,64 @@ class ChartWidget(pg.GraphicsLayoutWidget):
 
         self._update_direction_marker()
 
+    def set_structure_levels(self, levels: list[StructureLevel]) -> None:
+        """Draw support/resistance levels in the price pane."""
+        self.clear_structure_levels()
+        frame = self._latest_frame
+        if frame is not None:
+            levels = filter_levels_near_price(levels, frame.bars)
+        self._structure_levels = list(levels)
+        for level in self._structure_levels:
+            color = _SUPPORT_COLOR if level.kind == "support" else _RESISTANCE_COLOR
+            name = level.label or ("支撑" if level.kind == "support" else "阻力")
+            prices = [level.low, level.high] if level.is_zone else [level.price]
+            for price in prices:
+                line = pg.InfiniteLine(
+                    pos=price,
+                    angle=0,
+                    pen=pg.mkPen(color=color, width=1, style=Qt.PenStyle.DotLine),
+                    movable=False,
+                )
+                self._price_plot.addItem(line)
+                self._structure_items.append(line)
+
+            label_y = level.high if level.is_zone else level.price
+            label = pg.TextItem(
+                text=f"{name}: {format_level(level)}",
+                color=color,
+                anchor=(0.0, 1.0),
+            )
+            self._price_plot.addItem(label)
+            self._structure_items.append(label)
+            self._structure_labels.append((label, label_y))
+
+        self._update_structure_label_positions()
+        vb = self._price_plot.getViewBox()
+        try:
+            self._structure_range_conn = vb.sigRangeChanged.connect(
+                self._update_structure_label_positions
+            )
+        except Exception:
+            self._structure_range_conn = None
+        if self._latest_frame is not None:
+            self.fit_view()
+
+    def clear_structure_levels(self) -> None:
+        """Remove support/resistance levels from the price pane."""
+        if self._structure_range_conn is not None:
+            try:
+                self._price_plot.getViewBox().sigRangeChanged.disconnect(
+                    self._structure_range_conn
+                )
+            except Exception:
+                pass
+            self._structure_range_conn = None
+        for item in self._structure_items:
+            self._price_plot.removeItem(item)
+        self._structure_items.clear()
+        self._structure_labels.clear()
+        self._structure_levels.clear()
+
     def clear_decision_overlay(self) -> None:
         """Remove entry/TP/SL lines and direction marker; keep the current K-line frame."""
         self._overlay.clear_lines(self._price_plot)
@@ -420,6 +492,7 @@ class ChartWidget(pg.GraphicsLayoutWidget):
     def reset(self) -> None:
         """Clear all chart items (candles, labels, EMA, overlay lines)."""
         self.clear_decision_overlay()
+        self.clear_structure_levels()
         self._clear_candles_and_labels()
         self._clear_ema_lines()
         self._clear_vol_items()
@@ -446,6 +519,23 @@ class ChartWidget(pg.GraphicsLayoutWidget):
         self._v_crosshair.hide()
         self._h_crosshair.hide()
         self._tooltip.hide()
+        if self._last_hover_summary:
+            self._last_hover_summary = ""
+            self.bar_hovered.emit("")
+
+    def _format_hover_summary(self, bar: "KlineBar") -> str:
+        """Return a compact footer summary for the hovered K-line."""
+        beijing = datetime.fromtimestamp(bar.ts_open / 1000.0 + 8 * 3600, tz=timezone.utc)
+        time_str = beijing.strftime("%m-%d %H:%M")
+        change = bar.close - bar.open
+        change_pct = (change / bar.open * 100) if bar.open != 0 else 0.0
+        sign = "+" if change >= 0 else ""
+        seq = f"K{bar.seq}" if bar.seq > 0 else "未收盘K"
+        return (
+            f"{seq} · {time_str} · "
+            f"O {bar.open:.2f} / H {bar.high:.2f} / L {bar.low:.2f} / C {bar.close:.2f} · "
+            f"{sign}{change:.2f} ({sign}{change_pct:.2f}%) · Vol {bar.volume:,.0f}"
+        )
 
     def _on_mouse_moved(self, pos) -> None:
         """Show crosshair and tooltip when hovering over a bar."""
@@ -472,6 +562,10 @@ class ChartWidget(pg.GraphicsLayoutWidget):
 
         bar_idx = n - 1 - x_idx
         bar = frame.bars[bar_idx]
+        summary = self._format_hover_summary(bar)
+        if summary != self._last_hover_summary:
+            self._last_hover_summary = summary
+            self.bar_hovered.emit(summary)
 
         self._v_crosshair.setPos(x_idx)
         self._h_crosshair.setPos(mouse_point.y())
@@ -671,6 +765,10 @@ class ChartWidget(pg.GraphicsLayoutWidget):
                 y_min = min(y_min, price)
                 y_max = max(y_max, price)
 
+        for level in self._structure_levels:
+            y_min = min(y_min, level.low)
+            y_max = max(y_max, level.high)
+
         span = y_max - y_min
         if span <= 0:
             mid = y_max if y_max != 0 else 1.0
@@ -691,6 +789,16 @@ class ChartWidget(pg.GraphicsLayoutWidget):
         for item in self._direction_items:
             self._price_plot.removeItem(item)
         self._direction_items.clear()
+
+    def _update_structure_label_positions(self, *args) -> None:
+        if not self._structure_labels:
+            return
+        try:
+            x_min = self._price_plot.getViewBox().viewRange()[0][0]
+        except Exception:
+            return
+        for label, price in self._structure_labels:
+            label.setPos(x_min, price)
 
     def _update_direction_marker(self) -> None:
         """Draw ▲/▼ at newest bar × entry price for long/short."""

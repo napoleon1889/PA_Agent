@@ -897,6 +897,42 @@ class PromptAssembler:
             {"role": "user", "content": user_content},
         ]
 
+    def build_stage2_optimized(
+        self,
+        *,
+        frame: KlineFrame,
+        stage1_messages: list[dict],
+        stage1_reply_content: str,
+        stage1_json: dict,
+        strategy_files: list[str],
+        experience_entries: list[Any],
+        decision_stance: str = "conservative",
+        previous_record: Any | None = None,
+    ) -> list[dict]:
+        """Build a compact Stage 2 request for the optimized analysis mode."""
+        del stage1_messages, stage1_reply_content
+        system_content = self._build_stage2_system_prompt()
+        user_content = self._build_stage2_user_prompt(
+            frame=frame,
+            stage1_json=self._compact_stage1_for_stage2_optimized(stage1_json),
+            strategy_files=strategy_files,
+            experience_entries=experience_entries,
+            include_kline_table=True,
+            decision_stance=decision_stance,
+            previous_record=previous_record,
+        )
+        user_content = (
+            "## 优化分析过程\n\n"
+            "- 只使用阶段一校验后的精简诊断、必要策略材料和当前K线表，不回放阶段一完整对话。\n"
+            "- 思考过程控制在约1500字内；优先保留最终JSON完整性，避免重复逐字复述阶段一。\n"
+            "- decision_trace 只展开最终采用路径及必要失败/等待节点，原因保持短句。\n\n"
+            f"{user_content}"
+        )
+        return [
+            {"role": "system", "content": system_content},
+            {"role": "user", "content": user_content},
+        ]
+
     @staticmethod
     def _render_previous_prediction(previous_record: Any) -> str:
         """Render previous-bar prediction summary for incremental context (R5.2)."""
@@ -1109,6 +1145,34 @@ class PromptAssembler:
             "gate_result",
         )
         return {k: stage1_json[k] for k in keys if k in stage1_json}
+
+    @staticmethod
+    def _compact_stage1_for_stage2_optimized(stage1_json: dict) -> dict:
+        """Smaller Stage 1 subset for optimized Stage 2 mode."""
+        keys = (
+            "cycle_position",
+            "alternative_cycle_position",
+            "direction",
+            "diagnosis_confidence",
+            "market_phase",
+            "transition_risk",
+            "detected_patterns",
+            "key_signals",
+            "entry_setup",
+            "risk_warning",
+            "bar_analysis",
+            "bar_by_bar_summary",
+            "gate_trace",
+            "gate_result",
+        )
+        out = {k: stage1_json[k] for k in keys if k in stage1_json}
+        bars = out.get("bar_by_bar_summary")
+        if isinstance(bars, list) and len(bars) > 8:
+            out["bar_by_bar_summary"] = bars[-8:]
+        trace = out.get("gate_trace")
+        if isinstance(trace, list) and len(trace) > 12:
+            out["gate_trace"] = trace[-12:]
+        return out
 
     @staticmethod
     def _render_transition_guidance(stage1_json: dict) -> str:

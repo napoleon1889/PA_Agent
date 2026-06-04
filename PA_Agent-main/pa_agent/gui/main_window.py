@@ -31,6 +31,11 @@ from pa_agent.gui.widgets.toast import ToastOverlay
 from pa_agent.gui.widgets.chart_panel import ChartPanel
 from pa_agent.gui.widgets.model_selector import ModelSelector
 from pa_agent.gui.widgets.status_bar import EnhancedStatusBar
+from pa_agent.gui.support_resistance import (
+    extract_structure_levels,
+    filter_levels_near_price,
+    format_level,
+)
 
 from pa_agent.app_context import AppContext
 from pa_agent.gui.validation_debug_dialog import show_validation_debug_dialog
@@ -39,6 +44,28 @@ logger = logging.getLogger(__name__)
 
 # Zombie timeout in milliseconds (5 seconds)
 _WORKER_JOIN_TIMEOUT_MS = 5000
+
+
+def _ensure_data_source_connected(
+    data_source: Any,
+    *,
+    symbol: str,
+    timeframe: str,
+    settings: Any = None,
+    tv_exchange: str | None = None,
+) -> None:
+    """Connect and subscribe the current GUI data source if startup left it disconnected."""
+    if data_source is None or getattr(data_source, "_connected", False):
+        return
+
+    if hasattr(data_source, "set_license") and settings is not None:
+        license_key = getattr(getattr(settings, "general", None), "rqdata_license_key", "") or ""
+        data_source.set_license(license_key)
+    if tv_exchange is not None and hasattr(data_source, "set_exchange"):
+        data_source.set_exchange(tv_exchange)
+
+    data_source.connect()
+    data_source.subscribe(symbol, timeframe)
 
 
 # ── AI Worker ─────────────────────────────────────────────────────────────────
@@ -486,6 +513,25 @@ class MainWindow(QMainWindow):
         self._wait_close_countdown_label.setObjectName("mutedLabel")
         self._wait_close_countdown_label.setMinimumWidth(100)
         mg_layout.addWidget(self._wait_close_countdown_label)
+
+        mg_layout.addWidget(QLabel("分析模式:"))
+        self._speed_profile_combo = QComboBox()
+        self._speed_profile_combo.setMinimumWidth(132)
+        self._speed_profile_combo.setToolTip(
+            "选择下一次提交分析使用的二阶段分析过程；原始模式保留完整上下文，优化模式减少重复上下文以提速"
+        )
+        from pa_agent.gui.analysis_modes import analysis_mode_choices, infer_analysis_mode_key
+
+        for key, label in analysis_mode_choices():
+            self._speed_profile_combo.addItem(label, key)
+        profile_key = infer_analysis_mode_key(getattr(self._ctx, "settings", None))
+        profile_idx = self._speed_profile_combo.findData(profile_key)
+        if profile_idx >= 0:
+            self._speed_profile_combo.setCurrentIndex(profile_idx)
+        self._speed_profile_combo.currentIndexChanged.connect(
+            self._on_speed_profile_changed
+        )
+        mg_layout.addWidget(self._speed_profile_combo)
 
         t_layout.addWidget(mid_group)
 
@@ -1218,6 +1264,7 @@ class MainWindow(QMainWindow):
             self._flow_bar.set_step_caption(2, text)
         elif "阶段一完成" in text:
             self._flow_bar.set_step_status(2, "done")
+            self._flow_bar.set_step_caption(2, "阶段一完成")
             self._flow_bar.set_step_status(3, "active")
             self._flow_bar.set_step_caption(3, "阶段二决策中...")
         elif "阶段二分析中" in text:
@@ -1225,6 +1272,7 @@ class MainWindow(QMainWindow):
             self._flow_bar.set_step_caption(3, text)
         elif "阶段二完成" in text:
             self._flow_bar.set_step_status(3, "done")
+            self._flow_bar.set_step_caption(3, "阶段二完成")
         if text == "数据延迟":
             self._update_symbol_data_alert()
         if self._analysis_in_progress:
@@ -1252,9 +1300,27 @@ class MainWindow(QMainWindow):
     def _on_fetch_data_clicked(self) -> None:
         """Start (or restart) continuous data refresh for the current symbol/timeframe."""
         data_source = getattr(self._ctx, "data_source", None)
-        if data_source is None or not getattr(data_source, "_connected", False):
-            self._status_bar.showMessage("数据源未连接，请先切换数据来源")
+        if data_source is None:
+            self._status_bar.showMessage("数据源未初始化，请先切换数据来源")
+            self._toast.show_toast("数据源未初始化", "warning")
             return
+        if not getattr(data_source, "_connected", False):
+            symbol = self._symbol_combo.currentText().strip()
+            timeframe = self._tf_combo.currentText()
+            try:
+                _ensure_data_source_connected(
+                    data_source,
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    settings=getattr(self._ctx, "settings", None),
+                    tv_exchange=self._tv_exchange_text(),
+                )
+            except Exception as exc:  # noqa: BLE001
+                msg = f"数据源连接失败：{exc}"
+                logger.warning(msg)
+                self._status_bar.showMessage(msg)
+                self._toast.show_toast(msg, "warning")
+                return
         # For TradingView, probe connectivity on-demand (not at startup)
         if self._current_data_source_kind() == "tradingview":
             from pa_agent.data.tradingview_connectivity import check_tradingview_connectivity
@@ -2325,7 +2391,26 @@ class MainWindow(QMainWindow):
     ) -> None:
         """Fetch K-lines on a worker thread when no RefreshLoop snapshot is cached yet."""
         data_source = getattr(self._ctx, "data_source", None)
-        if data_source is None or not getattr(data_source, "_connected", False):
+        if data_source is None:
+            self._status_bar.showMessage("数据源未初始化")
+            return
+        if not getattr(data_source, "_connected", False):
+            try:
+                _ensure_data_source_connected(
+                    data_source,
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    settings=getattr(self._ctx, "settings", None),
+                    tv_exchange=self._tv_exchange_text(),
+                )
+            except Exception as exc:  # noqa: BLE001
+                msg = f"数据源连接失败：{exc}"
+                logger.warning(msg)
+                self._status_bar.showMessage(msg)
+                self._toast.show_toast(msg, "warning")
+                return
+
+        if not getattr(data_source, "_connected", False):
             self._status_bar.showMessage("数据源未连接")
             return
 
@@ -2611,6 +2696,11 @@ class MainWindow(QMainWindow):
             if "next_bar_prediction" in decision and "next_bar_prediction" not in inner:
                 inner = {**inner, "next_bar_prediction": decision["next_bar_prediction"]}
             self._chart_widget.set_decision(inner)
+            levels = extract_structure_levels(decision)
+            frame = self._chart_widget.displayed_frame()
+            if frame is not None:
+                levels = filter_levels_near_price(levels, frame.bars)
+            self._chart_widget.set_structure_levels(levels)
             if getattr(self, "_demo_mode", False):
                 self._chart_widget.fit_view()
             stance = None
@@ -2629,6 +2719,8 @@ class MainWindow(QMainWindow):
                 self._present_decision_flow_playback(force_play=True)
 
             self._flow_bar.set_step_status(3, "done")
+            self._flow_bar.set_step_caption(2, "阶段一完成")
+            self._flow_bar.set_step_caption(3, "阶段二完成")
             self._flow_bar.set_step_status(4, "active")
             self._flow_bar.set_step_caption(4, "可继续追问")
             self._chart_panel.set_status("snapshot", "决策已生成")
@@ -2654,12 +2746,18 @@ class MainWindow(QMainWindow):
             else:
                 direction_prob = inner.get("order_direction", "—") or "—"
 
-            # 关键上破（止盈）和支撑区（止损）
+            # Prefer structural levels when available; fall back to TP/SL.
             tp_raw = inner.get("take_profit_price")
             sl_raw = inner.get("stop_loss_price")
 
-            tp_str = f"{tp_raw:.1f}" if tp_raw is not None else "—"
-            sl_str = f"{sl_raw:.1f}" if sl_raw is not None else "—"
+            resistance = next((lvl for lvl in levels if lvl.kind == "resistance"), None)
+            support = next((lvl for lvl in levels if lvl.kind == "support"), None)
+            tp_str = format_level(resistance) if resistance is not None else (
+                f"{tp_raw:.1f}" if tp_raw is not None else "—"
+            )
+            sl_str = format_level(support) if support is not None else (
+                f"{sl_raw:.1f}" if sl_raw is not None else "—"
+            )
 
             metrics = {
                 "最终动作": order_type or "—",
@@ -2672,6 +2770,7 @@ class MainWindow(QMainWindow):
             self._status_bar.set_tps(tps)
         else:
             self._chart_widget.clear_decision_overlay()
+            self._chart_widget.clear_structure_levels()
             self._decision_panel.clear()
             self._decision_tree_panel.clear()
             if getattr(self, "_decision_flow_viz_panel", None) is not None:
@@ -2949,6 +3048,12 @@ class MainWindow(QMainWindow):
             # Carry next_bar_prediction from top-level into inner dict
             if "next_bar_prediction" in s2_full and "next_bar_prediction" not in inner:
                 inner = {**inner, "next_bar_prediction": s2_full["next_bar_prediction"]}
+            self._chart_widget.set_decision(inner)
+            levels = extract_structure_levels(s2_full)
+            frame = self._chart_widget.displayed_frame()
+            if frame is not None:
+                levels = filter_levels_near_price(levels, frame.bars)
+            self._chart_widget.set_structure_levels(levels)
             meta = getattr(record, "meta", None)
             stance = getattr(meta, "decision_stance", None) if meta is not None else None
             self._decision_panel.set_decision(
@@ -3155,7 +3260,16 @@ class MainWindow(QMainWindow):
         else:
             msg = "分析完成"
         self._status_bar.showMessage(msg)
-        self._flow_bar.set_step_status(4, "active")
+        if self._last_analysis_had_error:
+            self._flow_bar.set_step_status(4, "idle")
+            self._flow_bar.set_step_caption(4, "等待完成")
+        else:
+            self._flow_bar.set_step_status(2, "done")
+            self._flow_bar.set_step_caption(2, "阶段一完成")
+            self._flow_bar.set_step_status(3, "done")
+            self._flow_bar.set_step_caption(3, "阶段二完成")
+            self._flow_bar.set_step_status(4, "active")
+            self._flow_bar.set_step_caption(4, "可继续追问")
 
     def showEvent(self, event: QShowEvent | None) -> None:
         """On first show, prompt for API Key when missing."""
@@ -3257,6 +3371,27 @@ class MainWindow(QMainWindow):
         if selector is not None and getattr(selector, "_groups", None):
             return
         self._open_settings_dialog()
+
+    def _on_speed_profile_changed(self, _index: int) -> None:
+        """Apply toolbar analysis mode to the in-memory AI settings."""
+        settings = getattr(self._ctx, "settings", None)
+        combo = getattr(self, "_speed_profile_combo", None)
+        if settings is None or combo is None:
+            return
+        key = combo.currentData()
+        if not key:
+            return
+        try:
+            from pa_agent.gui.analysis_modes import apply_analysis_mode
+
+            mode = apply_analysis_mode(settings, str(key))
+        except KeyError:
+            return
+        self._update_ai_mode_label()
+        self._status_bar.showMessage(f"分析模式：{mode.label}")
+        toast = getattr(self, "_toast", None)
+        if toast is not None:
+            toast.show_toast(f"已切换到 {mode.label}", "info")
 
     def _apply_chart_display_settings(self) -> None:
         """Sync chart label font sizes from persisted general settings."""

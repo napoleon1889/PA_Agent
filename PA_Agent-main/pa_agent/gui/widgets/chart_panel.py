@@ -126,7 +126,8 @@ class ChartPanel(QWidget):
         footer_layout.setContentsMargins(14, 0, 14, 0)
         footer_layout.setSpacing(10)
 
-        self._footer_left = QLabel("滚轮缩放 · 拖拽平移 · 当前为分析快照")
+        self._footer_hint_text = "滚轮缩放 · 拖拽平移 · 当前为分析快照"
+        self._footer_left = QLabel(self._footer_hint_text)
         self._footer_left.setStyleSheet(
             "font-size: 11px; color: #8b949e;"
             "border: none; background: transparent;"
@@ -143,6 +144,8 @@ class ChartPanel(QWidget):
         footer_layout.addWidget(self._footer_right)
 
         root.addWidget(footer)
+
+        self._chart.bar_hovered.connect(self._on_bar_hovered)
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -200,6 +203,10 @@ class ChartPanel(QWidget):
     def set_footer_price(self, price_text: str) -> None:
         """Update the right-hand footer label (e.g. ``Price 67,420.50 · EMA20 67,210.10``)."""
         self._footer_right.setText(price_text)
+
+    def _on_bar_hovered(self, summary: str) -> None:
+        """Show hovered K-line context in the footer."""
+        self._footer_left.setText(summary or self._footer_hint_text)
 
     def chart_widget(self) -> ChartWidget:
         """Return the internal ``ChartWidget`` instance for signal connections."""

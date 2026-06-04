@@ -16,5 +16,6 @@ async def get_snapshot(request: Request) -> dict:
         raise HTTPException(status_code=503, detail="Data service not initialized")
     snapshot = service.get_snapshot()
     if snapshot is None:
-        raise HTTPException(status_code=503, detail="Data source not ready")
+        detail = getattr(service, "last_error", None) or "Data source not ready"
+        raise HTTPException(status_code=503, detail=detail)
     return snapshot

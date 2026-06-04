@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 
 _COLORS = {
@@ -28,6 +28,8 @@ class _StepWidget(QFrame):
         super().__init__(parent)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setContentsMargins(0, 0, 0, 0)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 12, 0)
@@ -60,10 +62,14 @@ class _StepWidget(QFrame):
 
         self._name = QLabel(name)
         self._name.setStyleSheet("font-size: 12px; font-weight: bold; color: #e6edf3;")
+        self._name.setMinimumWidth(0)
         text_col.addWidget(self._name)
 
         self._caption = QLabel(caption)
         self._caption.setStyleSheet("font-size: 11px; color: #8b949e;")
+        self._caption.setMinimumWidth(0)
+        self._caption.setWordWrap(False)
+        self._caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         text_col.addWidget(self._caption)
 
         outer.addLayout(text_col, stretch=1)

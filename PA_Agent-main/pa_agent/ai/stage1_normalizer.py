@@ -209,6 +209,36 @@ def _pad_bar_by_bar_summary_to_minimum(
     )
 
 
+def _trim_bar_by_bar_summary_to_maximum(out: dict[str, Any], max_items: int = 12) -> None:
+    """Keep the most recent K-line summaries when the model exceeds the stage-1 cap."""
+    summary = out.get("bar_by_bar_summary")
+    if not isinstance(summary, list) or len(summary) <= max_items:
+        return
+
+    dict_items = [item for item in summary if isinstance(item, dict)]
+    if len(dict_items) != len(summary):
+        trimmed = dict_items[:max_items]
+    else:
+        with_seq = [
+            (seq, item)
+            for item in dict_items
+            for seq in (_summary_bar_seq(item.get("bar")),)
+            if seq is not None
+        ]
+        if len(with_seq) == len(dict_items):
+            trimmed = [item for _seq, item in sorted(with_seq, key=lambda pair: pair[0])[:max_items]]
+        else:
+            trimmed = dict_items[:max_items]
+
+    out["bar_by_bar_summary"] = trimmed
+    logger.debug(
+        "bar_by_bar_summary trimmed %s -> %s items (max=%s)",
+        len(summary),
+        len(trimmed),
+        max_items,
+    )
+
+
 _INCREMENTAL_TRACKED_FIELDS = (
     "cycle_position",
     "alternative_cycle_position",
@@ -325,6 +355,7 @@ def normalize_stage1(
     _normalize_bar_by_bar_roles(out)
     _normalize_bar_by_bar_context_effects(out)
     _pad_bar_by_bar_summary_to_minimum(out, kline_frame=kline_frame)
+    _trim_bar_by_bar_summary_to_maximum(out)
     _fill_incremental_delta(
         out,
         new_bar_count=incremental_new_bar_count,

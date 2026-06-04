@@ -590,7 +590,13 @@ class TwoStageOrchestrator:
             return record
 
         # ── Step 14: Build Stage 2 messages ───────────────────────────────────
-        messages_s2 = self._assembler.build_stage2_continuation(
+        analysis_mode = "original"
+        if self._settings is not None:
+            analysis_mode = str(
+                getattr(self._settings.general, "analysis_mode", "original")
+                or "original"
+            )
+        stage2_kwargs = dict(
             frame=frame,
             stage1_messages=messages_s1,
             stage1_reply_content=reply_s1.content,
@@ -600,6 +606,10 @@ class TwoStageOrchestrator:
             decision_stance=record.meta.decision_stance,
             previous_record=previous_record,
         )
+        if analysis_mode == "optimized":
+            messages_s2 = self._assembler.build_stage2_optimized(**stage2_kwargs)
+        else:
+            messages_s2 = self._assembler.build_stage2_continuation(**stage2_kwargs)
 
         # ── Step 15: Call AI for Stage 2 ──────────────────────────────────────
         logger.info("\n" + "="*80)

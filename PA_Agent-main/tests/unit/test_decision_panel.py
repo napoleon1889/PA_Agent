@@ -9,6 +9,7 @@ from hypothesis import given, settings as h_settings
 from hypothesis import strategies as st
 
 from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QLabel
 
 from pa_agent.gui.decision_panel import DecisionPanel
 
@@ -75,6 +76,71 @@ def test_panel_no_prediction_shows_dash(panel: DecisionPanel):
     data = _valid_no_order()
     panel.set_decision(data["decision"], diagnosis_summary=data.get("diagnosis_summary"))
     assert panel._row_next_bar.text() == "—"
+
+
+def test_panel_omits_redundant_decision_header(panel: DecisionPanel):
+    """Decision tab should not repeat the large title and disclaimer."""
+    label_texts = [label.text() for label in panel.findChildren(QLabel)]
+
+    assert "AI 交易决策" not in label_texts
+    assert "分析仅供参考，不构成投资建议" not in label_texts
+
+
+def test_panel_no_order_updates_front_action_summary(panel: DecisionPanel):
+    """No-order decisions are surfaced in a front action summary."""
+    data = _valid_no_order()
+    data["decision"]["trigger_condition"] = "上破 1215 后再评估"
+    data["decision"]["invalidation_condition"] = "跌破 1205"
+    data["decision"]["reasoning"] = "区间中部没有优势，等待突破确认。"
+
+    panel.set_decision(data["decision"], diagnosis_summary=data.get("diagnosis_summary"))
+
+    assert "不下单" in panel._action_title.text()
+    assert "区间中部没有优势" in panel._action_reason.text()
+    assert "上破 1215" in panel._action_trigger.text()
+    assert "跌破 1205" in panel._action_invalidation.text()
+
+
+def test_panel_trading_decision_updates_front_action_summary(panel: DecisionPanel):
+    """Trading decisions show direction, order type, and risk condition upfront."""
+    data = _valid_no_order()
+    data["decision"].update(
+        {
+            "order_type": "限价单",
+            "order_direction": "做多",
+            "entry_price": 1215.0,
+            "take_profit_price": 1225.0,
+            "stop_loss_price": 1210.0,
+            "trigger_condition": "回踩 1215 不破",
+            "invalidation_condition": "跌破 1210",
+            "reasoning": "突破后回踩确认，多头结构成立。",
+        }
+    )
+
+    panel.set_decision(data["decision"], diagnosis_summary=data.get("diagnosis_summary"))
+
+    assert "做多" in panel._action_title.text()
+    assert "限价单" in panel._action_title.text()
+    assert "突破后回踩确认" in panel._action_reason.text()
+    assert "回踩 1215" in panel._action_trigger.text()
+    assert "跌破 1210" in panel._action_invalidation.text()
+
+
+def test_panel_details_scroll_when_content_is_taller_than_view(panel: DecisionPanel, qapp):
+    """Decision details remain reachable instead of being clipped by the tab height."""
+    data = _valid_no_order()
+    data["decision"]["reasoning"] = "等待原因。" * 120
+    data["decision"]["execution_path"] = [
+        {"description": f"路径检查 {idx}：" + "细节" * 12, "status": "wait"}
+        for idx in range(1, 9)
+    ]
+
+    panel.resize(920, 360)
+    panel.set_decision(data["decision"], diagnosis_summary=data.get("diagnosis_summary"))
+    qapp.processEvents()
+
+    assert panel._detail_scroll.widgetResizable()
+    assert panel._detail_scroll.verticalScrollBar().maximum() > 0
 
 
 def test_panel_unpredictable_renders_gray(panel: DecisionPanel):

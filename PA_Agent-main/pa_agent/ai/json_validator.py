@@ -137,6 +137,15 @@ def _repair_unescaped_quotes(text: str) -> str:
     Uses a peek-ahead heuristic: a quote ends the string only when the next
     non-whitespace character is structural (`,`, `:`, `}`, `]`, or EOF).
     """
+    return _repair_unescaped_quotes_with_end_chars(text, _STRING_END_CHARS)
+
+
+def _repair_unescaped_quotes_with_end_chars(text: str, end_chars: frozenset) -> str:
+    """Escape ``"`` inside JSON string values that were not backslash-escaped.
+
+    Uses a peek-ahead heuristic: a quote ends the string only when the next
+    non-whitespace character is in *end_chars* or EOF.
+    """
     out: list[str] = []
     in_string = False
     escape = False
@@ -166,7 +175,7 @@ def _repair_unescaped_quotes(text: str) -> str:
             j = i + 1
             while j < n and text[j] in " \t\r\n":
                 j += 1
-            if j >= n or text[j] in _STRING_END_CHARS:
+            if j >= n or text[j] in end_chars:
                 in_string = False
                 out.append(ch)
             else:
@@ -178,6 +187,44 @@ def _repair_unescaped_quotes(text: str) -> str:
         i += 1
 
     return "".join(out)
+
+
+# ── Aggressive unescaped quote repair ──────────────────────────────────────────
+
+_STRICT_STRING_END_CHARS = frozenset(",:}")
+
+
+def _repair_unescaped_quotes_strict(text: str) -> str:
+    """Aggressively escape unescaped quotes inside JSON string values.
+
+    Compared to the standard repair, this variant only treats ``"`` as a
+    string terminator when followed by ``,``, ``:``, ``}``, or EOF — it does
+    *not* consider ``]`` as a string-ending delimiter.  This handles the case
+    where the AI emits a stray ``"`` near the end of a string value that
+    happens to be followed by ``}]`` or ``]`` (e.g. Chinese quotation marks
+    inside the value).
+    """
+    return _repair_unescaped_quotes_with_end_chars(text, _STRICT_STRING_END_CHARS)
+
+
+def _try_repair_unescaped_quotes(text: str) -> str | None:
+    """Try standard then aggressive unescaped-quote repair.
+
+    Returns the repaired text if it parses, or *None* if neither strategy works.
+    """
+    candidate = _repair_unescaped_quotes(text)
+    try:
+        json.loads(candidate)
+        return candidate
+    except json.JSONDecodeError:
+        pass
+
+    candidate = _repair_unescaped_quotes_strict(text)
+    try:
+        json.loads(candidate)
+        return candidate
+    except json.JSONDecodeError:
+        return None
 
 
 # ── Truncated JSON repair ───────────────────────────────────────────────────────
@@ -308,36 +355,54 @@ class JsonValidator:
         try:
             obj = json.loads(stripped)
         except json.JSONDecodeError as exc:
-            # Stage 2: fail fast on syntax errors (no silent truncation repair).
-            allow_inject = (
-                stage == "stage1"
-                and not getattr(self._validation, "disable_truncation_repair", True)
-            )
-            repaired = (
-                _try_repair_json_syntax(stripped, stage, allow_tail_inject=allow_inject)
-                if stage == "stage1"
-                else None
-            )
-            if repaired is not None:
+            # Fallback: try aggressive unescaped-quote repair (handles AI output
+            # where a literal ``"`` inside a string value happens to be followed
+            # by ``}`` or ``]`` — the conservative heuristic in _strip_fences
+            # misclassifies it as a string terminator).
+            aggressive = _try_repair_unescaped_quotes(stripped)
+            if aggressive is not None:
                 try:
-                    obj = json.loads(repaired)
+                    obj = json.loads(aggressive)
                     logger.warning(
-                        "Repaired truncated %s JSON (%d -> %d chars)",
+                        "Repaired %s JSON with aggressive quote escaping",
                         stage,
-                        len(stripped),
-                        len(repaired),
                     )
                 except json.JSONDecodeError:
-                    repaired = None
-            if repaired is None:
-                pos = f"{exc.lineno}:{exc.colno}"
-                return ValidationError(
-                    category="a",
-                    stage=stage,
-                    raw_text=raw_text,
-                    parse_position=pos,
-                    message=f"JSON syntax error at {pos}: {exc.msg}",
+                    obj = None
+            else:
+                obj = None
+
+            if obj is None:
+                # Stage 2: fail fast on syntax errors (no silent truncation repair).
+                allow_inject = (
+                    stage == "stage1"
+                    and not getattr(self._validation, "disable_truncation_repair", True)
                 )
+                repaired = (
+                    _try_repair_json_syntax(stripped, stage, allow_tail_inject=allow_inject)
+                    if stage == "stage1"
+                    else None
+                )
+                if repaired is not None:
+                    try:
+                        obj = json.loads(repaired)
+                        logger.warning(
+                            "Repaired truncated %s JSON (%d -> %d chars)",
+                            stage,
+                            len(stripped),
+                            len(repaired),
+                        )
+                    except json.JSONDecodeError:
+                        repaired = None
+                if repaired is None:
+                    pos = f"{exc.lineno}:{exc.colno}"
+                    return ValidationError(
+                        category="a",
+                        stage=stage,
+                        raw_text=raw_text,
+                        parse_position=pos,
+                        message=f"JSON syntax error at {pos}: {exc.msg}",
+                    )
 
         if not isinstance(obj, dict):
             return ValidationError(

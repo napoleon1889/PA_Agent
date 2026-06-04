@@ -13,9 +13,11 @@ from pa_agent.util.trade_metrics import (
 
 from PyQt6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QProgressBar,
+    QScrollArea,
     QSizePolicy,
     QTextEdit,
     QVBoxLayout,
@@ -356,22 +358,53 @@ class DecisionPanel(QWidget):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
 
-        title = QLabel("AI 交易决策")
-        title.setObjectName("toolbarTitle")
-        layout.addWidget(title)
+        self._action_card = self._create_card()
+        self._action_card.setObjectName("actionSummaryCard")
+        action_layout = QGridLayout(self._action_card)
+        action_layout.setContentsMargins(14, 12, 14, 12)
+        action_layout.setHorizontalSpacing(12)
+        action_layout.setVerticalSpacing(7)
 
-        disclaimer = QLabel("分析仅供参考，不构成投资建议")
-        disclaimer.setObjectName("mutedLabel")
-        disclaimer.setWordWrap(True)
-        layout.addWidget(disclaimer)
+        self._action_title = QLabel("等待分析")
+        self._action_title.setStyleSheet(
+            "font-size: 20px; font-weight: 800; color: #e6edf3;"
+        )
+        self._action_title.setWordWrap(True)
+        action_layout.addWidget(self._action_title, 0, 0, 1, 4)
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-        layout.addWidget(sep)
+        self._action_reason = QLabel("提交分析后，这里会优先显示可执行结论。")
+        self._action_reason.setStyleSheet("font-size: 13px; color: #c9d1d9;")
+        self._action_reason.setWordWrap(True)
+        action_layout.addWidget(self._action_reason, 1, 0, 1, 4)
+
+        self._action_trigger = QLabel("等待条件：—")
+        self._action_invalidation = QLabel("失效条件：—")
+        self._action_next_bar = QLabel("下一根：—")
+        for idx, lbl in enumerate(
+            (self._action_trigger, self._action_invalidation, self._action_next_bar)
+        ):
+            lbl.setStyleSheet(
+                "font-size: 12px; color: #8b949e; padding: 4px 8px;"
+                "background-color: #161b22; border: 1px solid #30363d;"
+                "border-radius: 6px;"
+            )
+            lbl.setWordWrap(True)
+            action_layout.addWidget(lbl, 2, idx)
+        action_layout.setColumnStretch(0, 1)
+        action_layout.setColumnStretch(1, 1)
+        action_layout.setColumnStretch(2, 1)
+        action_layout.setColumnStretch(3, 0)
+        layout.addWidget(self._action_card)
 
         # ── Two-column card layout ──────────────────────────────────────
-        hbox = QHBoxLayout()
+        self._detail_scroll = QScrollArea()
+        self._detail_scroll.setWidgetResizable(True)
+        self._detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._detail_scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+        detail_content = QWidget()
+        detail_content.setStyleSheet("background: transparent;")
+        hbox = QHBoxLayout(detail_content)
+        hbox.setContentsMargins(0, 0, 0, 0)
         hbox.setSpacing(12)
 
         # Left card: 决策摘要
@@ -440,8 +473,8 @@ class DecisionPanel(QWidget):
         self._path_widgets: list[QWidget] = []
 
         hbox.addWidget(self._right_card, stretch=1)
-        layout.addLayout(hbox)
-        layout.addStretch(1)
+        self._detail_scroll.setWidget(detail_content)
+        layout.addWidget(self._detail_scroll, stretch=1)
 
         self.clear()
 
@@ -477,6 +510,51 @@ class DecisionPanel(QWidget):
                 phase_zh += f" · 风险{risk}"
 
         return f"{trend} / {cycle_zh} / {phase_zh}"
+
+    def _short_text(self, value: object, *, max_chars: int = 120) -> str:
+        text = str(value or "").strip()
+        if not text:
+            return "—"
+        return text if len(text) <= max_chars else text[: max_chars - 1] + "…"
+
+    def _set_action_summary(
+        self,
+        *,
+        order_type: object,
+        direction: object,
+        reasoning: object,
+        trigger: object,
+        invalidation: object,
+        next_bar_text: str,
+    ) -> None:
+        order = str(order_type or _NO_ORDER)
+        dir_text = str(direction or "")
+        reason = self._short_text(reasoning, max_chars=150)
+        trigger_text = self._short_text(trigger)
+        invalidation_text = self._short_text(invalidation)
+        next_text = self._short_text(next_bar_text, max_chars=90)
+
+        if order == _NO_ORDER:
+            self._action_title.setText("不下单 · 等待确认")
+            self._action_title.setStyleSheet(
+                "font-size: 20px; font-weight: 800; color: #86efac;"
+            )
+            self._action_reason.setText(f"原因：{reason}")
+            self._action_trigger.setText(f"等待条件：{trigger_text}")
+        else:
+            action = dir_text or order
+            self._action_title.setText(f"{action} · {order}")
+            color = "#86efac"
+            if "空" in action or "卖" in action or "short" in action.lower():
+                color = "#f85149"
+            self._action_title.setStyleSheet(
+                f"font-size: 20px; font-weight: 800; color: {color};"
+            )
+            self._action_reason.setText(f"交易理由：{reason}")
+            self._action_trigger.setText(f"触发条件：{trigger_text}")
+
+        self._action_invalidation.setText(f"失效条件：{invalidation_text}")
+        self._action_next_bar.setText(f"下一根：{next_text}")
 
     def _apply_diagnosis_confidence(
         self,
@@ -649,7 +727,16 @@ class DecisionPanel(QWidget):
             )
 
         # ── Left card: next bar prediction ──
-        self._row_next_bar.setText(self._format_next_bar_prediction(decision))
+        next_bar_text = self._format_next_bar_prediction(decision)
+        self._row_next_bar.setText(next_bar_text)
+        self._set_action_summary(
+            order_type=order_type,
+            direction=direction,
+            reasoning=reasoning,
+            trigger=trigger,
+            invalidation=invalidation,
+            next_bar_text=next_bar_text,
+        )
 
         # ── Right card: reasons ──
         self._set_reasons(str(reasoning) if reasoning else "")
@@ -692,6 +779,15 @@ class DecisionPanel(QWidget):
         self._set_pill_style(self._right_pill, "hold")
 
     def clear(self) -> None:
+        self._action_title.setText("等待分析")
+        self._action_title.setStyleSheet(
+            "font-size: 20px; font-weight: 800; color: #e6edf3;"
+        )
+        self._action_reason.setText("提交分析后，这里会优先显示可执行结论。")
+        self._action_trigger.setText("等待条件：—")
+        self._action_invalidation.setText("失效条件：—")
+        self._action_next_bar.setText("下一根：—")
+
         self._row_order_type.setText("—")
         self._row_direction.setText("—")
         self._row_trigger.setText("—")

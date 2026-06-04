@@ -16,7 +16,10 @@ router = APIRouter(prefix="/api/stream")
 async def _event_stream(data_service: DataService) -> AsyncIterator[str]:
     """Yield SSE events with kline_frame data every second."""
     while True:
-        snapshot = data_service.get_snapshot()
+        try:
+            snapshot = data_service.get_snapshot()
+        except Exception:
+            snapshot = None
         if snapshot:
             yield f"event: kline_frame\ndata: {json.dumps(snapshot)}\n\n"
         await asyncio.sleep(1.0)

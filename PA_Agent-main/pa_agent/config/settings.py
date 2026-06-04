@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 DecisionStance = Literal["conservative", "balanced", "aggressive", "extreme_aggressive"]
 DataSourceKind = Literal["mt5", "tradingview", "akshare", "rqdata"]
 NormalizationMode = Literal["strict", "lenient"]
+AnalysisMode = Literal["original", "optimized"]
 
 
 class AIProviderSettings(BaseModel):
@@ -50,6 +51,9 @@ class GeneralSettings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     analysis_bar_count: int = Field(default=100, ge=2, le=5000)
+    #: Analysis process mode. original keeps the full Stage-2 continuation;
+    #: optimized uses a compact Stage-2 request to reduce latency.
+    analysis_mode: AnalysisMode = "original"
     refresh_interval_ms: int = 1000
     context_warning_threshold_pct: float = 80.0
     last_data_source: DataSourceKind = "mt5"

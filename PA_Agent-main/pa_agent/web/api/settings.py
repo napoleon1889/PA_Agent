@@ -1,7 +1,7 @@
 """Settings API endpoints."""
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 from pa_agent.config.settings import Settings, load_settings, save_settings
 
@@ -44,7 +44,7 @@ async def get_settings() -> dict:
 
 
 @router.post("")
-async def update_settings(payload: dict) -> dict:
+async def update_settings(request: Request, payload: dict) -> dict:
     """Update general and provider settings.
 
     provider.api_key and general.rqdata_license_key accept "***"
@@ -69,4 +69,13 @@ async def update_settings(payload: dict) -> dict:
             setattr(settings.provider, key, value)
 
     save_settings(settings)
+
+    # Sync data service subscription when symbol/timeframe changes
+    data_service = getattr(request.app.state, "data_service", None)
+    if data_service is not None:
+        new_symbol = getattr(settings.general, "last_symbol", None)
+        new_timeframe = getattr(settings.general, "last_timeframe", None)
+        if new_symbol and new_timeframe:
+            data_service.update_subscription(new_symbol, new_timeframe)
+
     return {"status": "ok"}

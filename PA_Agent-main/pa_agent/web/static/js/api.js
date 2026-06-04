@@ -1,8 +1,19 @@
 const API_BASE = "";
 
+async function errorMessage(res) {
+    try {
+        const data = await res.json();
+        if (data.detail) return data.detail;
+        if (data.message) return data.message;
+    } catch (_) {
+        // Fall back to the HTTP status below.
+    }
+    return `HTTP ${res.status}`;
+}
+
 export async function fetchSnapshot() {
     const res = await fetch(`${API_BASE}/api/data/snapshot`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(await errorMessage(res));
     return res.json();
 }
 
@@ -16,13 +27,13 @@ export async function submitAnalysis(barCount = 80, stance = "balanced", increme
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(await errorMessage(res));
     return res;
 }
 
 export async function fetchSettings() {
     const res = await fetch(`${API_BASE}/api/settings`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(await errorMessage(res));
     return res.json();
 }
 
@@ -32,13 +43,13 @@ export async function saveSettings(payload) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(await errorMessage(res));
     return res.json();
 }
 
 export async function fetchLedger() {
     const res = await fetch(`${API_BASE}/api/ledger`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(await errorMessage(res));
     return res.json();
 }
 
@@ -48,6 +59,24 @@ export async function submitFollowup(text) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new Error(await errorMessage(res));
     return res;
+}
+
+export async function fetchDebugTurns() {
+    const res = await fetch(`${API_BASE}/api/debug/turns`);
+    if (!res.ok) throw new Error(await errorMessage(res));
+    return res.json();
+}
+
+export async function fetchRecords() {
+    const res = await fetch(`${API_BASE}/api/records`);
+    if (!res.ok) throw new Error(await errorMessage(res));
+    return res.json();
+}
+
+export async function fetchRecord(filename) {
+    const res = await fetch(`${API_BASE}/api/records/${encodeURIComponent(filename)}`);
+    if (!res.ok) throw new Error(await errorMessage(res));
+    return res.json();
 }

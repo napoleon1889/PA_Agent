@@ -226,8 +226,109 @@ class AnalysisService:
                 except Exception:
                     pass  # chat session creation failure should not break the flow
 
+        self._push_debug_turns(record)
+
         _put({"event": "done"})
         _put(None)
+
+    # ── Debug turns helper ────────────────────────────────────────────────────
+
+    def _push_debug_turns(self, record: object) -> None:
+        """Extract stage1/stage2 debug turns from a completed record."""
+        from pa_agent.records.schema import AnalysisRecord
+        from pa_agent.web.api.debug import add_turn
+
+        if not isinstance(record, AnalysisRecord):
+            return
+
+        # Stage 1
+        if record.stage1_messages:
+            s1_system = next(
+                (m.get("content", "") for m in record.stage1_messages if m.get("role") == "system"),
+                "",
+            )
+            s1_user = next(
+                (m.get("content", "") for m in record.stage1_messages if m.get("role") == "user"),
+                "",
+            )
+
+            validation_info: dict = {"status": "ok"}
+            if record.exception and record.exception.get("stage") == "stage1":
+                exc_type = record.exception.get("type")
+                if exc_type == "validation_error":
+                    validation_info = {
+                        "status": "error",
+                        "category": record.exception.get("category"),
+                        "message": record.exception.get("message"),
+                    }
+                else:
+                    validation_info = {
+                        "status": "error",
+                        "type": exc_type,
+                        "message": record.exception.get("message"),
+                    }
+            elif not record.stage1_diagnosis:
+                validation_info = {"status": "unknown"}
+
+            add_turn(
+                {
+                    "label": "阶段一 · 市场诊断",
+                    "system_prompt": s1_system,
+                    "user_prompt": s1_user,
+                    "raw_response": record.stage1_response,
+                    "validation_info": validation_info,
+                }
+            )
+
+        # Stage 2
+        if record.stage2_messages:
+            s2_system = next(
+                (m.get("content", "") for m in record.stage2_messages if m.get("role") == "system"),
+                "",
+            )
+            s2_user = next(
+                (m.get("content", "") for m in reversed(record.stage2_messages) if m.get("role") == "user"),
+                "",
+            )
+
+            validation_info = {"status": "ok"}
+            if record.exception and record.exception.get("stage") == "stage2":
+                exc_type = record.exception.get("type")
+                if exc_type == "validation_error":
+                    validation_info = {
+                        "status": "error",
+                        "category": record.exception.get("category"),
+                        "message": record.exception.get("message"),
+                    }
+                else:
+                    validation_info = {
+                        "status": "error",
+                        "type": exc_type,
+                        "message": record.exception.get("message"),
+                    }
+            elif not record.stage2_decision:
+                validation_info = {"status": "unknown"}
+
+            add_turn(
+                {
+                    "label": "阶段二 · 交易决策",
+                    "system_prompt": s2_system,
+                    "user_prompt": s2_user,
+                    "raw_response": record.stage2_response,
+                    "validation_info": validation_info,
+                }
+            )
+        elif record.stage2_decision and not record.stage2_messages:
+            # Gate short-circuit: no API call was made for stage 2
+            add_turn(
+                {
+                    "label": "阶段二 · 交易决策",
+                    "system_prompt": "",
+                    "user_prompt": "（阶段一闸门未通过，跳过阶段二模型调用）",
+                    "raw_response": None,
+                    "validation_info": {"status": "skipped", "reason": "gate_shortcircuited"},
+                }
+            )
 
     async def followup(
         self,

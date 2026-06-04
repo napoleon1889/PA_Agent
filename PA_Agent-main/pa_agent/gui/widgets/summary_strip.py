@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QGridLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 _DEFAULT_METRICS = [
     ("最终动作", "—"),
@@ -27,6 +27,9 @@ class _MetricCard(QFrame):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.setMinimumWidth(0)
+        self.setMinimumHeight(50)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setStyleSheet(
             "background-color: #1c2128; "
@@ -35,15 +38,19 @@ class _MetricCard(QFrame):
         )
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 10, 8)
-        layout.setSpacing(4)
+        layout.setContentsMargins(8, 6, 10, 6)
+        layout.setSpacing(3)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         self._title = QLabel(title)
         self._title.setStyleSheet("font-size: 11px; color: #8b949e;")
+        self._title.setWordWrap(False)
         layout.addWidget(self._title)
 
         self._value = QLabel(value)
+        self._value.setWordWrap(True)
+        self._value.setMinimumWidth(0)
+        self._value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         if primary:
             self._value.setStyleSheet(
                 f"font-size: 14px; font-weight: bold; color: #86efac; font-family: {_FONT_MONO};"
@@ -60,7 +67,7 @@ class _MetricCard(QFrame):
 
 
 class SummaryStrip(QWidget):
-    """Horizontal strip of five metric cards.
+    """Responsive strip of five metric cards.
 
     Parameters
     ----------
@@ -71,20 +78,23 @@ class SummaryStrip(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("summaryStrip")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.setStyleSheet(
             "background-color: #161b22; border-bottom: 1px solid #30363d;"
         )
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
-        layout.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self._layout = QGridLayout(self)
+        self._layout.setContentsMargins(8, 6, 8, 6)
+        self._layout.setHorizontalSpacing(8)
+        self._layout.setVerticalSpacing(6)
+        self._layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         self._cards: list[_MetricCard] = []
         for idx, (title, value) in enumerate(_DEFAULT_METRICS):
             card = _MetricCard(title, value, primary=(idx == 0))
-            layout.addWidget(card, stretch=1)
             self._cards.append(card)
+        self._columns = 0
+        self._relayout()
 
     def set_metrics(self, metrics: dict[str, str]) -> None:
         """Update card values from a mapping.
@@ -104,3 +114,26 @@ class SummaryStrip(QWidget):
         """Reset every card value to the default em-dash."""
         for card in self._cards:
             card.set_value("—")
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._relayout()
+
+    def _target_columns(self) -> int:
+        return 5
+
+    def _relayout(self) -> None:
+        columns = self._target_columns()
+        if columns == self._columns and self._layout.count() == len(self._cards):
+            return
+        self._columns = columns
+        while self._layout.count():
+            item = self._layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().setParent(None)
+        for idx, card in enumerate(self._cards):
+            row = idx // columns
+            col = idx % columns
+            self._layout.addWidget(card, row, col)
+        for col in range(5):
+            self._layout.setColumnStretch(col, 1 if col < columns else 0)

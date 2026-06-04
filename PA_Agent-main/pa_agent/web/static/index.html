@@ -16,7 +16,7 @@
           <span class="status-dot" :class="statusDotClass"></span>
           <div class="brand">PA Agent</div>
         </div>
-        <div class="brand-subtitle">Trading Terminal · 分析仅供参考，不构成投资建议</div>
+        <div class="brand-subtitle">Trading Terminal</div>
         <span class="pill green" style="cursor:pointer;" @click="showModelDropdown=!showModelDropdown">
           {{ modelLabel }} ▾
         </span>
@@ -71,6 +71,21 @@
             <label>数据来源</label>
             <div class="select-like"><input v-model="settings.last_data_source" placeholder="rqdata" /></div>
           </div>
+          <div class="field" v-if="settings.last_data_source === 'tradingview'">
+            <label>交易所</label>
+            <div class="select-like" style="min-width:100px;">
+              <select v-model="settings.last_tradingview_exchange" style="background:transparent;border:none;color:var(--fg);font-family:var(--font-mono);font-size:12px;outline:none;width:100%;cursor:pointer;">
+                <option value="">（自动探测）</option>
+                <option value="OANDA">OANDA</option>
+                <option value="SSE">SSE</option>
+                <option value="SZSE">SZSE</option>
+                <option value="HKEX">HKEX</option>
+                <option value="SP">SP</option>
+                <option value="NYSE">NYSE</option>
+                <option value="NASDAQ">NASDAQ</option>
+              </select>
+            </div>
+          </div>
           <div class="field">
             <label>品种</label>
             <div class="select-like symbol"><input v-model="settings.last_symbol" placeholder="SA2609" /></div>
@@ -84,8 +99,18 @@
         <div class="tool-group">
           <span class="checkbox" :class="{checked: waitForClose}" @click="waitForClose=!waitForClose"></span>
           <span style="color:var(--fg-2);font-size:12px;">等待最新K线收盘后提交</span>
+          <span v-if="waitForClose && frame?.bars?.[0] && !frame.bars[0].closed"
+                style="color:var(--accent);font-size:11px;font-family:var(--font-mono);margin-left:6px;">
+            ⏱ {{ formingCountdown }}
+          </span>
         </div>
         <div class="tool-group" style="justify-content: flex-end;">
+          <select class="select-like" v-model="speedProfile" @change="applySpeedProfile" style="min-width:100px; cursor:pointer; appearance:auto; -webkit-appearance:auto;">
+            <option value="fast">⚡ 极速</option>
+            <option value="balanced">⚖ 均衡</option>
+            <option value="deep">🔬 深度</option>
+            <option value="custom">🔧 自定义</option>
+          </select>
           <button class="button primary" type="button" @click="submitAnalysis" :disabled="analyzing">
             {{ analyzing ? '分析中...' : '提交分析' }}
           </button>
@@ -134,8 +159,12 @@
         <aside class="ai-panel">
           <nav class="tabs" aria-label="AI 侧栏">
             <button class="tab" :class="{active: aiView==='live'}" @click="aiView='live'"><span class="tab-icon">📡</span>实时</button>
+            <button class="tab" :class="{active: aiView==='tree'}" @click="aiView='tree'"><span class="tab-icon">🌲</span>决策树</button>
             <button class="tab" :class="{active: aiView==='decision'}" @click="aiView='decision'"><span class="tab-icon">🎯</span>决策</button>
             <button class="tab" :class="{active: aiView==='raw'}" @click="aiView='raw'"><span class="tab-icon">{}</span>原始</button>
+            <button class="tab" :class="{active: aiView==='debug'}" @click="aiView='debug'"><span class="tab-icon">🐛</span>调试</button>
+            <button class="tab" :class="{active: aiView==='prompts'}" @click="aiView='prompts'"><span class="tab-icon">📝</span>提示词</button>
+            <button class="tab" :class="{active: aiView==='demo'}" @click="aiView='demo'"><span class="tab-icon">▶</span>演示</button>
           </nav>
 
           <div class="summary-strip" v-if="decision">
@@ -145,24 +174,24 @@
                 <span class="dir-arrow" :class="decision.order_direction?.includes('多') ? 'up' : (decision.order_direction?.includes('空') ? 'down' : '')">
                   {{ decision.order_direction?.includes('多') ? '↑' : (decision.order_direction?.includes('空') ? '↓' : '') }}
                 </span>
-                {{ decision.order_direction || '等待' }}
+                {{ summaryMetrics.finalAction }}
               </span>
             </div>
             <div class="metric">
-              <span class="label">订单类型</span>
-              <span class="value">{{ decision.order_type || '--' }}</span>
+              <span class="label">方向概率</span>
+              <span class="value">{{ summaryMetrics.directionProb }}</span>
             </div>
             <div class="metric">
-              <span class="label">入场价</span>
-              <span class="value">{{ decision.entry_price || '--' }}</span>
+              <span class="label">关键上破</span>
+              <span class="value up">{{ summaryMetrics.resistance }}</span>
             </div>
             <div class="metric">
-              <span class="label">止盈价</span>
-              <span class="value up">{{ decision.take_profit_price || '--' }}</span>
+              <span class="label">支撑区</span>
+              <span class="value">{{ summaryMetrics.support }}</span>
             </div>
             <div class="metric">
-              <span class="label">止损价</span>
-              <span class="value down">{{ decision.stop_loss_price || '--' }}</span>
+              <span class="label">耗时</span>
+              <span class="value">{{ summaryMetrics.elapsed }}</span>
             </div>
           </div>
           <div class="summary-strip" v-else-if="analyzing">
@@ -194,9 +223,9 @@
                 <div class="decision-list" v-if="decision">
                   <div class="decision-row"><span class="key">订单类型</span><span class="val">{{ decision.order_type }}</span></div>
                   <div class="decision-row"><span class="key">交易方向</span><span class="val" :class="decision.order_direction?.includes('多') ? 'up' : (decision.order_direction?.includes('空') ? 'down' : '')">{{ decision.order_direction }}</span></div>
-                  <div class="decision-row"><span class="key">入场价格</span><span class="val">{{ decision.entry_price }}</span></div>
-                  <div class="decision-row"><span class="key">止盈价格</span><span class="val up">{{ decision.take_profit_price }}</span></div>
-                  <div class="decision-row"><span class="key">止损价格</span><span class="val down">{{ decision.stop_loss_price }}</span></div>
+                  <div class="decision-row"><span class="key">入场价格</span><span class="val">{{ formatPrice(decision.entry_price) }}</span></div>
+                  <div class="decision-row"><span class="key">止盈价格</span><span class="val up">{{ formatPrice(decision.take_profit_price) }}</span></div>
+                  <div class="decision-row"><span class="key">止损价格</span><span class="val down">{{ formatPrice(decision.stop_loss_price) }}</span></div>
                 </div>
                 <div class="decision-list" v-else>
                   <div class="decision-row"><span class="key">状态</span><span class="val">暂无决策</span></div>
@@ -219,6 +248,12 @@
 
             <!-- Live Stream View -->
             <div class="stream-block" v-if="aiView==='live'">
+              <!-- 实时流式分析文本 -->
+              <div class="stream-live-text" v-if="reasoningText">
+                <div class="stream-live-header">📡 实时分析流</div>
+                <pre class="stream-live-body">{{ reasoningText }}</pre>
+              </div>
+              <!-- 结构化消息卡片 -->
               <div class="stream-card" v-for="(msg, idx) in streamMessages" :key="idx">
                 <div class="sc-header">
                   <span class="sc-dot" :class="msg.title?.includes('阶段一') ? 'stage1' : (msg.title?.includes('阶段二') ? 'stage2' : 'followup')"></span>
@@ -227,13 +262,102 @@
                 </div>
                 <div class="sc-body">{{ msg.text }}</div>
               </div>
-              <div v-if="streamMessages.length===0" style="color:var(--fg-3);font-size:12px;padding:16px;">
-                暂无实时消息
+              <div v-if="!reasoningText && streamMessages.length===0" style="color:var(--fg-3);font-size:12px;padding:16px;">
+                暂无实时消息 · 点击「提交分析」开始 AI 流式分析...
               </div>
             </div>
 
             <!-- Raw JSON View -->
             <pre class="code-block" v-if="aiView==='raw'">{{ rawJson }}</pre>
+
+            <!-- Tree View -->
+            <div class="tree-layout" v-if="aiView==='tree'">
+              <div class="section">
+                <div class="section-title">🌲 路径回放</div>
+                <table class="trace-table" v-if="mergedTrace.length">
+                  <thead><tr><th>步</th><th>阶段</th><th>节点</th><th>回答</th><th>K线依据</th><th>理由</th></tr></thead>
+                  <tbody>
+                    <tr v-for="(item, i) in mergedTrace" :key="i">
+                      <td>{{ i+1 }}</td>
+                      <td>{{ item.phase==='gate'?'闸门':'策略' }}</td>
+                      <td>{{ item.node_id }}</td>
+                      <td :class="answerClass(item.answer)">{{ item.answer }}</td>
+                      <td>{{ item.bar_range || '—' }}</td>
+                      <td>{{ item.reason || '—' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div v-else style="padding:16px;color:var(--fg-3);font-size:12px;">暂无决策树数据 · 完成一次分析后显示</div>
+              </div>
+            </div>
+
+            <!-- Debug View -->
+            <div class="debug-layout" v-if="aiView==='debug'">
+              <div class="debug-split">
+                <div class="debug-sidebar">
+                  <div style="font-weight:700;font-size:12px;padding:8px 10px;color:var(--accent-3);">会话轮次</div>
+                  <div class="debug-turn-list">
+                    <div class="debug-turn-item" 
+                         v-for="(turn, i) in debugTurns" :key="i"
+                         :class="{active: debugTurnIndex===i}"
+                         @click="debugTurnIndex=i">
+                      {{ turn.label }}
+                    </div>
+                  </div>
+                </div>
+                <div class="debug-detail" v-if="currentDebugTurn">
+                  <div class="debug-block"><div class="debug-label">System Prompt</div><pre>{{ currentDebugTurn.system_prompt }}</pre></div>
+                  <div class="debug-block"><div class="debug-label">User Prompt</div><pre>{{ currentDebugTurn.user_prompt }}</pre></div>
+                  <div class="debug-block"><div class="debug-label">Raw Response</div><pre>{{ formatRawResponse(currentDebugTurn.raw_response) }}</pre></div>
+                  <div class="debug-block"><div class="debug-label">Validation / Exception</div><pre>{{ currentDebugTurn.validation_info }}</pre></div>
+                </div>
+                <div v-else class="debug-detail" style="display:grid;place-items:center;color:var(--fg-3);font-size:12px;">
+                  暂无调试数据 · 完成一次分析后显示
+                </div>
+              </div>
+            </div>
+
+            <!-- Prompts View -->
+            <div class="prompts-layout" v-if="aiView==='prompts'">
+              <div class="section" style="min-height:0;">
+                <div class="section-title">📝 提示词文件</div>
+                <div class="prompt-list" v-if="promptFiles.length">
+                  <div class="prompt-item" v-for="(f, i) in promptFiles" :key="i">
+                    <span class="prompt-index">{{ i+1 }}</span>
+                    <span class="prompt-name">{{ f }}</span>
+                  </div>
+                </div>
+                <div v-else style="padding:16px;color:var(--fg-3);font-size:12px;">暂无提示词数据 · 完成一次分析后显示</div>
+              </div>
+            </div>
+
+            <!-- Demo View -->
+            <div class="demo-layout" v-if="aiView==='demo'">
+              <div class="section" style="min-height:0; display:flex; flex-direction:column;">
+                <div class="section-title">▶ 演示模式 · 历史记录回放</div>
+                <div class="demo-toolbar">
+                  <button class="button secondary" @click="loadRecordList" :disabled="demoLoading">
+                    {{ demoLoading ? '加载中...' : '刷新列表' }}
+                  </button>
+                  <button class="button secondary" @click="playNextRecord" :disabled="demoRecords.length===0">
+                    随机播放
+                  </button>
+                </div>
+                <div class="demo-list" v-if="demoRecords.length">
+                  <div class="demo-item"
+                       v-for="(rec, i) in demoRecords" :key="i"
+                       :class="{active: demoCurrent?.filename===rec.filename}"
+                       @click="loadRecord(rec.filename)">
+                    <span class="demo-item-time">{{ rec.timestamp?.slice(0,16)?.replace('T',' ') }}</span>
+                    <span class="demo-item-symbol">{{ rec.symbol }} · {{ rec.timeframe }}</span>
+                    <span class="demo-item-bars">{{ rec.bar_count }} 根K线</span>
+                  </div>
+                </div>
+                <div v-else style="padding:16px;color:var(--fg-3);font-size:12px;">
+                  {{ demoLoading ? '加载中...' : '暂无记录 · 点击「刷新列表」' }}
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="followup">
@@ -356,7 +480,7 @@
   </div>
 
   <script type="module">
-    import { fetchSnapshot, submitAnalysis as apiSubmitAnalysis, fetchSettings, saveSettings, fetchLedger, submitFollowup } from "/static/js/api.js";
+    import { fetchSnapshot, submitAnalysis as apiSubmitAnalysis, fetchSettings, saveSettings, fetchLedger, submitFollowup, fetchDebugTurns as apiFetchDebugTurns, fetchRecords, fetchRecord } from "/static/js/api.js";
     import { createStream } from "/static/js/stream.js";
 
     const { createApp, ref, computed, onMounted, onUnmounted, watch, nextTick } = Vue;
@@ -384,11 +508,21 @@
         const waitForClose = ref(true);
         const flowStep = ref(0);
         const streamMessages = ref([]);
+        const analysisStartedAt = ref(null);
+        const analysisElapsedSeconds = ref(null);
         const followupText = ref("");
         const showSettingsModal = ref(false);
         const showApiKey = ref(false);
         const showRqKey = ref(false);
         const showModelDropdown = ref(false);
+        const debugTurns = ref([]);
+        const debugTurnIndex = ref(0);
+        const demoRecords = ref([]);
+        const demoLoading = ref(false);
+        const demoCurrent = ref(null);
+        const speedProfile = ref('balanced');
+        const now = ref(Date.now());
+        let nowTimer = null;
         const settings = ref({
           // provider
           provider_model: "",
@@ -414,6 +548,7 @@
           last_symbol: "",
           last_timeframe: "",
           last_data_source: "mt5",
+          last_tradingview_exchange: "",
         });
 
         // Toast
@@ -435,11 +570,81 @@
           return ema?.length ? ema[ema.length - 1] : null;
         });
 
+        const formingCountdown = computed(() => {
+          now.value; // dependency
+          const bar = frame.value?.bars?.[0];
+          if (!bar || bar.closed) return '';
+          const tf = frame.value?.timeframe || '1m';
+          const minutes = { '1m': 1, '5m': 5, '15m': 15, '30m': 30, '1h': 60, '4h': 240, '1d': 1440 };
+          const periodMin = minutes[tf] || 1;
+          const nextClose = bar.ts_open + periodMin * 60 * 1000;
+          const remaining = Math.max(0, nextClose - Date.now());
+          const sec = Math.ceil(remaining / 1000);
+          const m = Math.floor(sec / 60);
+          const s = sec % 60;
+          return `${m}:${String(s).padStart(2, '0')}`;
+        });
+
+        const speedProfiles = {
+          fast: { analysis_bar_count: 60, provider_thinking: false, provider_reasoning_effort: 'low' },
+          balanced: { analysis_bar_count: 100, provider_thinking: false, provider_reasoning_effort: 'medium' },
+          deep: { analysis_bar_count: 150, provider_thinking: true, provider_reasoning_effort: 'high' },
+        };
+
+        function applySpeedProfile() {
+          const p = speedProfiles[speedProfile.value];
+          if (!p) return;
+          settings.value.analysis_bar_count = p.analysis_bar_count;
+          settings.value.provider_thinking = p.provider_thinking;
+          settings.value.provider_reasoning_effort = p.provider_reasoning_effort;
+          showToast(`已切换至 ${speedProfile.value} 模式`, 'ok');
+        }
+
         const decisionPillClass = computed(() => {
           const d = decision.value?.order_direction || "";
           if (d.includes("多")) return "green";
           if (d.includes("空")) return "red";
           return "amber";
+        });
+
+        function formatPrice(value) {
+          if (value === null || value === undefined || value === "" || value === "--") return "--";
+          const num = Number(value);
+          if (!Number.isFinite(num)) return String(value);
+          const decimals = Math.abs(num) >= 1000 ? 2 : 4;
+          return num.toFixed(decimals).replace(/\.?0+$/, "");
+        }
+
+        function firstValue(...values) {
+          return values.find((v) => v !== null && v !== undefined && v !== "" && v !== "--");
+        }
+
+        function formatPercent(value) {
+          if (value === null || value === undefined || value === "") return "--";
+          const num = Number(value);
+          if (!Number.isFinite(num)) return String(value);
+          return `${Math.round(num)}%`;
+        }
+
+        function formatDuration(value) {
+          if (value === null || value === undefined || value === "" || value === "--") return "--";
+          const num = Number(value);
+          if (!Number.isFinite(num)) return String(value);
+          return `${num.toFixed(1)}s`;
+        }
+
+        const summaryMetrics = computed(() => {
+          const d = decision.value || {};
+          const pred = d.next_bar_prediction || {};
+          const probs = pred.probabilities || d.probabilities || {};
+          const elapsed = firstValue(d.elapsed_s, d.elapsed_seconds, d.duration_s, analysisElapsedSeconds.value);
+          return {
+            finalAction: firstValue(d.order_type, d.order_direction, d.final_action, "等待"),
+            directionProb: `多 ${formatPercent(probs.bullish)} / 空 ${formatPercent(probs.bearish)} / 中 ${formatPercent(probs.neutral)}`,
+            resistance: formatPrice(firstValue(d.key_breakout, d.resistance, d.resistance_zone, d.take_profit_price)),
+            support: formatPrice(firstValue(d.support_zone, d.support, d.stop_loss_price)),
+            elapsed: formatDuration(elapsed),
+          };
         });
 
         const dataSourceStatus = computed(() => settings.value.last_data_source ? `${settings.value.last_data_source} 已连接` : "未连接");
@@ -469,6 +674,19 @@
           return reasoningText.value.split('\n').filter(l => l.trim());
         });
 
+        const mergedTrace = computed(() => {
+          const gate = (decision.value?.gate_trace || []).map(t => ({...t, phase: 'gate'}));
+          const dec = (decision.value?.decision_trace || []).map(t => ({...t, phase: 'decision'}));
+          return [...gate, ...dec];
+        });
+
+        const promptFiles = computed(() => {
+          const s1 = decision.value?.strategy_files_needed || [];
+          return [...new Set(s1)];
+        });
+
+        const currentDebugTurn = computed(() => debugTurns.value[debugTurnIndex.value] || null);
+
         const statusDotClass = computed(() => {
           if (appState.value === 'error') return 'offline';
           if (frame.value && settings.value.last_data_source) return 'online';
@@ -481,6 +699,82 @@
           if (pct >= 60) return 'warn';
           return '';
         });
+
+        function answerClass(ans) {
+          const a = String(ans).split('（')[0];
+          if (a === '是') return 'trace-answer-yes';
+          if (a === '否') return 'trace-answer-no';
+          return 'trace-answer-neutral';
+        }
+
+        function formatRawResponse(raw) {
+          if (!raw) return '';
+          try { return JSON.stringify(raw, null, 2); } catch { return String(raw); }
+        }
+
+        async function fetchDebugTurns() {
+          try {
+            const data = await apiFetchDebugTurns();
+            debugTurns.value = Array.isArray(data) ? data : (data.turns || []);
+            debugTurnIndex.value = 0;
+          } catch (e) {
+            console.warn("fetchDebugTurns failed:", e);
+            debugTurns.value = [];
+          }
+        }
+
+        async function loadRecordList() {
+          demoLoading.value = true;
+          try {
+            const data = await fetchRecords();
+            demoRecords.value = data.records || [];
+          } catch (e) {
+            showToast("加载记录列表失败", "warn");
+          } finally {
+            demoLoading.value = false;
+          }
+        }
+
+        async function loadRecord(filename) {
+          demoLoading.value = true;
+          try {
+            const data = await fetchRecord(filename);
+            demoCurrent.value = data;
+            if (data.kline_data) {
+              const bars = data.kline_data;
+              const indicators = data.kline_indicators || {};
+              frame.value = {
+                symbol: data.meta?.symbol || '',
+                timeframe: data.meta?.timeframe || '',
+                bars: bars,
+                indicators: {
+                  ema10: indicators.ema10 || [],
+                  ema20: indicators.ema20 || [],
+                  ema60: indicators.ema60 || [],
+                  atr14: indicators.atr14 || [],
+                }
+              };
+              drawKline();
+            }
+            if (data.stage2_decision) {
+              decision.value = data.stage2_decision;
+            }
+            if (data.stage1_diagnosis) {
+              reasoningText.value = data.stage1_diagnosis.htf_context || '';
+            }
+            showToast("记录已加载", "ok");
+          } catch (e) {
+            showToast("加载记录失败", "warn");
+          } finally {
+            demoLoading.value = false;
+          }
+        }
+
+        function playNextRecord() {
+          if (demoRecords.value.length === 0) return;
+          const idx = Math.floor(Math.random() * demoRecords.value.length);
+          loadRecord(demoRecords.value[idx].filename);
+        }
 
         function showToast(msg, type = "ok") {
           toastMsg.value = msg;
@@ -542,15 +836,16 @@
           const chartH = h - marginTop - marginBottom - volHeight;
           const chartW = w - marginLeft - marginRight;
 
-          // Price range
+          // Price range (filter out null/NaN indicator values)
           let minP = Infinity, maxP = -Infinity;
           bars.forEach(b => { minP = Math.min(minP, b.low); maxP = Math.max(maxP, b.high); });
-          if (indicators?.ema20) indicators.ema20.forEach(p => { if (!isNaN(p)) { minP = Math.min(minP, p); maxP = Math.max(maxP, p); } });
-          if (indicators?.ema10) indicators.ema10.forEach(p => { if (!isNaN(p)) { minP = Math.min(minP, p); maxP = Math.max(maxP, p); } });
-          if (indicators?.ema60) indicators.ema60.forEach(p => { if (!isNaN(p)) { minP = Math.min(minP, p); maxP = Math.max(maxP, p); } });
-          const pad = (maxP - minP) * 0.05;
+          const validNum = (p) => typeof p === 'number' && !isNaN(p);
+          if (indicators?.ema20) indicators.ema20.forEach(p => { if (validNum(p)) { minP = Math.min(minP, p); maxP = Math.max(maxP, p); } });
+          if (indicators?.ema10) indicators.ema10.forEach(p => { if (validNum(p)) { minP = Math.min(minP, p); maxP = Math.max(maxP, p); } });
+          if (indicators?.ema60) indicators.ema60.forEach(p => { if (validNum(p)) { minP = Math.min(minP, p); maxP = Math.max(maxP, p); } });
+          const pad = (maxP - minP) * 0.05 || 1;
           minP -= pad; maxP += pad;
-          if (minP === maxP) { minP -= 1; maxP += 1; }
+          if (minP === maxP || !isFinite(minP) || !isFinite(maxP)) { minP = bars[0].low - 1; maxP = bars[0].high + 1; }
 
           // Volumes
           const volumes = bars.map(b => b.volume);
@@ -616,6 +911,15 @@
             const bodyTop = Math.min(yO, yC);
             const bodyH = Math.max(1, Math.abs(yO - yC));
             ctx.fillRect(x - candleW / 2, bodyTop, candleW, bodyH);
+
+            // Sequence label
+            const showSeqInterval = Math.max(1, Math.floor(drawBars.length / 10));
+            if (i % showSeqInterval === 0) {
+              ctx.fillStyle = getCssVar("--fg-3");
+              ctx.font = "10px var(--font-mono)";
+              ctx.textAlign = "center";
+              ctx.fillText(`K${b.seq}`, x, h - marginBottom + 14);
+            }
           });
 
           // EMA lines
@@ -657,6 +961,46 @@
           ctx.setLineDash([3, 3]);
           ctx.beginPath(); ctx.moveTo(marginLeft, volTop - 4); ctx.lineTo(w - marginRight, volTop - 4); ctx.stroke();
           ctx.setLineDash([]);
+
+          // Support / resistance / entry lines from decision
+          const levels = [];
+          if (decision.value?.entry_price) levels.push({ price: decision.value.entry_price, label: '入场', color: getCssVar("--accent-3") });
+          if (decision.value?.take_profit_price) levels.push({ price: decision.value.take_profit_price, label: '止盈', color: getCssVar("--chart-up") });
+          if (decision.value?.stop_loss_price) levels.push({ price: decision.value.stop_loss_price, label: '止损', color: getCssVar("--chart-down") });
+
+          levels.forEach(level => {
+            const y = marginTop + chartH * (1 - (level.price - minP) / (maxP - minP));
+            if (y < marginTop || y > marginTop + chartH) return;
+            ctx.strokeStyle = level.color;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([5, 5]);
+            ctx.beginPath();
+            ctx.moveTo(marginLeft, y);
+            ctx.lineTo(w - marginRight, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = level.color;
+            ctx.font = "11px var(--font-mono)";
+            ctx.textAlign = "left";
+            ctx.fillText(`${level.label} ${level.price}`, w - marginRight + 4, y + 4);
+          });
+
+          // Direction marker on newest bar
+          if (decision.value?.order_direction) {
+            const dir = decision.value.order_direction;
+            const newestBar = drawBars[drawBars.length - 1];
+            const nx = marginLeft + gap * (drawBars.length - 1) + gap / 2;
+            const ny = marginTop + chartH * (1 - (newestBar.high - minP) / (maxP - minP)) - 16;
+            ctx.font = "bold 14px sans-serif";
+            ctx.textAlign = "center";
+            if (dir.includes('多')) {
+              ctx.fillStyle = getCssVar("--chart-up");
+              ctx.fillText('▲', nx, ny);
+            } else if (dir.includes('空')) {
+              ctx.fillStyle = getCssVar("--chart-down");
+              ctx.fillText('▼', nx, ny);
+            }
+          }
         }
 
         // Crosshair
@@ -686,7 +1030,9 @@
           const bars = frame.value.bars;
           const gap = chartW / bars.length;
           const idx = Math.min(bars.length - 1, Math.max(0, Math.floor((mx - marginLeft) / gap)));
-          const c = bars[bars.length - 1 - idx]; // reverse index
+          // bars is newest-first; drawBars (oldest-first) is used for rendering.
+          // idx 0 = leftmost (oldest), idx N-1 = rightmost (newest)
+          const c = bars[bars.length - 1 - idx];
           const x = marginLeft + gap * idx + gap / 2;
 
           crossV.value.style.left = x + "px";
@@ -700,10 +1046,12 @@
           const changePct = c.open ? ((c.close - c.open) / c.open * 100).toFixed(2) : "0.00";
 
           tooltip.value.innerHTML =
-            '<div class="tt-row"><span class="tt-label">#' + (idx + 1) + '</span></div>' +
+            '<div class="tt-row"><span class="tt-label">#' + (idx + 1) + ' / ' + bars.length + '</span></div>' +
             '<div class="tt-row"><span class="tt-label">O</span><span>' + c.open + '</span><span class="tt-label">H</span><span>' + c.high + '</span></div>' +
             '<div class="tt-row"><span class="tt-label">L</span><span>' + c.low + '</span><span class="tt-label">C</span><span class="' + changeColor + '">' + c.close + '</span></div>' +
             '<div class="tt-row"><span class="tt-label">Change</span><span class="' + changeColor + '">' + changeSign + changeVal + ' (' + changeSign + changePct + '%)</span></div>';
+          tooltip.value.style.left = (mx + 14) + "px";
+          tooltip.value.style.top = (my + 14) + "px";
           tooltip.value?.classList.add("active");
         }
         function onMouseLeave() {
@@ -715,13 +1063,23 @@
         async function fetchData() {
           showToast("正在获取数据...", "info");
           try {
+            // Save toolbar settings (symbol/timeframe/data_source) first so the
+            // backend DataService re-subscribes to the new symbol.
+            const s = settings.value;
+            await saveSettings({
+              general: {
+                last_symbol: s.last_symbol,
+                last_timeframe: s.last_timeframe,
+                last_data_source: s.last_data_source,
+              }
+            });
             const data = await fetchSnapshot();
             frame.value = data;
             showToast("数据已更新", "ok");
             drawKline();
           } catch (e) {
             console.error(e);
-            showToast("获取数据失败", "warn");
+            showToast(`获取数据失败：${e.message || e}`, "warn");
             setState("error");
           }
         }
@@ -732,6 +1090,8 @@
           decision.value = null;
           reasoningText.value = "";
           streamMessages.value = [];
+          analysisStartedAt.value = Date.now();
+          analysisElapsedSeconds.value = null;
           setState("analyzing");
 
           try {
@@ -769,6 +1129,7 @@
                       setState("error");
                       analyzing.value = false;
                       showToast(data.message || "分析阶段失败", "warn");
+                      aiView.value = 'debug';
                     } else if (ev === "cancelled") {
                       setState("idle");
                       analyzing.value = false;
@@ -778,13 +1139,17 @@
                       analyzing.value = false;
                       showToast(data.message || "分析出错", "warn");
                     } else if (ev === "done") {
+                      if (analysisStartedAt.value) {
+                        analysisElapsedSeconds.value = (Date.now() - analysisStartedAt.value) / 1000;
+                      }
                       setState("done");
                       analyzing.value = false;
                       showToast("分析完成", "ok");
+                      fetchDebugTurns();
                     }
-                    // Reasoning / content text
+                    // Reasoning / content text (accumulate without forced newlines)
                     if (ev === "stage1_reasoning" || ev === "stage1_content" || ev === "stage2_reasoning" || ev === "stage2_content") {
-                      if (data.text) reasoningText.value += data.text + "\n";
+                      if (data.text) reasoningText.value += data.text;
                     } else if (ev === "stage1_result") {
                       const now = new Date();
                       streamMessages.value.push({ title: "阶段一 · 市场诊断", text: JSON.stringify(data), time: `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`, stage: '1' });
@@ -812,6 +1177,8 @@
             return;
           }
           analyzing.value = true;
+          analysisStartedAt.value = Date.now();
+          analysisElapsedSeconds.value = null;
           setState("analyzing");
 
           try {
@@ -841,6 +1208,7 @@
                     else if (ev === "stage1_failed" || ev === "stage2_failed") {
                       setState("error"); analyzing.value = false;
                       showToast(data.message || "分析阶段失败", "warn");
+                      aiView.value = 'debug';
                     } else if (ev === "cancelled") {
                       setState("idle"); analyzing.value = false;
                       showToast("分析已取消", "info");
@@ -848,11 +1216,14 @@
                       setState("error"); analyzing.value = false;
                       showToast(data.message || "分析出错", "warn");
                     } else if (ev === "done") {
+                      if (analysisStartedAt.value) {
+                        analysisElapsedSeconds.value = (Date.now() - analysisStartedAt.value) / 1000;
+                      }
                       setState("done"); analyzing.value = false;
                       showToast("增量分析完成", "ok");
                     }
                     if (ev === "stage1_reasoning" || ev === "stage1_content" || ev === "stage2_reasoning" || ev === "stage2_content") {
-                      if (data.text) reasoningText.value += data.text + "\n";
+                      if (data.text) reasoningText.value += data.text;
                     } else if (ev === "stage1_result") {
                       streamMessages.value.push({ title: "增量 · 市场诊断", text: JSON.stringify(data) });
                     } else if (ev === "stage2_decision") {
@@ -955,6 +1326,7 @@
                 last_symbol: s.last_symbol,
                 last_timeframe: s.last_timeframe,
                 last_data_source: s.last_data_source,
+                last_tradingview_exchange: s.last_tradingview_exchange,
               }
             });
             showToast("设置已保存", "ok");
@@ -1004,6 +1376,7 @@
             settings.value.last_symbol = g.last_symbol || "";
             settings.value.last_timeframe = g.last_timeframe || "";
             settings.value.last_data_source = g.last_data_source || "mt5";
+            settings.value.last_tradingview_exchange = g.last_tradingview_exchange || "";
           } catch (e) { console.error("Failed to load settings:", e); }
 
           // Load initial data
@@ -1027,6 +1400,9 @@
           }
           updateLedger();
           ledgerInterval = setInterval(updateLedger, 2000);
+
+          // Start countdown timer for forming bar
+          nowTimer = setInterval(() => { now.value = Date.now(); }, 1000);
         });
 
         onUnmounted(() => {
@@ -1035,6 +1411,7 @@
           chartWrap.value?.removeEventListener("mouseleave", onMouseLeave);
           if (cleanupStream) cleanupStream();
           if (ledgerInterval) clearInterval(ledgerInterval);
+          if (nowTimer) clearInterval(nowTimer);
         });
 
         return {
@@ -1042,12 +1419,17 @@
           frame, analyzing, decision, reasoningText, appState, aiView, isLive, waitForClose,
           flowStep, streamMessages, followupText, showSettingsModal, settings,
           showApiKey, showRqKey, showModelDropdown,
+          debugTurns, debugTurnIndex, currentDebugTurn,
           toastMsg, toastType, toastShow,
-          barCount, lastClose, lastEma20, decisionPillClass,
+          barCount, lastClose, lastEma20, decisionPillClass, formingCountdown,
+          summaryMetrics, formatPrice,
           dataSourceStatus, snapshotStatus, stage1Status, stage2Status,
           statusText, tokenPct, tokenText, rawJson, modelLabel,
           reasoningLines, statusDotClass, progressClass,
+          mergedTrace, promptFiles,
+          demoRecords, demoLoading, demoCurrent, speedProfile,
           showToast, setState, fetchData, submitAnalysis, submitIncremental, toggleLive, sendFollowup, saveAndClose,
+          answerClass, formatRawResponse, fetchDebugTurns, loadRecordList, loadRecord, playNextRecord, applySpeedProfile,
         };
       }
     }).mount("#app");

@@ -9,7 +9,10 @@ from fastapi.staticfiles import StaticFiles
 
 from pa_agent.web.api import analysis as analysis_api
 from pa_agent.web.api import data as data_api
+from pa_agent.web.api import debug as debug_api
+from pa_agent.web.api import decision_tree as dt_api
 from pa_agent.web.api import ledger as ledger_api
+from pa_agent.web.api import records as records_api
 from pa_agent.web.api import settings as settings_api
 from pa_agent.web.api import stream as stream_api
 from pa_agent.web.service.analysis_service import AnalysisService
@@ -34,6 +37,9 @@ def create_app(
     app.include_router(analysis_api.router)
     app.include_router(settings_api.router)
     app.include_router(ledger_api.router)
+    app.include_router(records_api.router)
+    app.include_router(debug_api.router)
+    app.include_router(dt_api.router)
 
     # Mount static files
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

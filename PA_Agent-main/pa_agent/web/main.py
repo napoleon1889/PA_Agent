@@ -17,6 +17,7 @@ def main(host: str = "0.0.0.0", port: int = 8080) -> None:
         ctx.data_source,
         symbol=ctx.settings.general.last_symbol,
         timeframe=ctx.settings.general.last_timeframe,
+        settings=ctx.settings,
     )
 
     # Wire real orchestrator if all dependencies are available
