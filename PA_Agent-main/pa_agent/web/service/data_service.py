@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from pa_agent.data.base import DataSource, DataSourceTransientError, KlineFrame
+from pa_agent.data.factory import create_data_source, normalize_data_source_kind
 from pa_agent.data.snapshot import build_live_frame
 
 
@@ -21,7 +22,47 @@ class DataService:
         self._symbol = symbol
         self._timeframe = timeframe
         self._settings = settings
+        self._source_kind = self._settings_kind()
         self.last_error: str | None = None
+
+    def _settings_general(self) -> Any | None:
+        if self._settings is None:
+            return None
+        return getattr(self._settings, "general", None)
+
+    def _settings_kind(self) -> str | None:
+        general = self._settings_general()
+        if general is None:
+            return None
+        return normalize_data_source_kind(getattr(general, "last_data_source", None))
+
+    def _configure_source(self) -> None:
+        """Apply provider-specific settings to the current source."""
+        general = self._settings_general()
+        if general is None:
+            return
+        if hasattr(self._source, "set_license"):
+            self._source.set_license(getattr(general, "rqdata_license_key", "") or "")
+        if hasattr(self._source, "set_exchange"):
+            self._source.set_exchange(getattr(general, "last_tradingview_exchange", "") or "")
+
+    def _apply_source_kind_from_settings(self) -> None:
+        """Replace the source if settings selected a different provider."""
+        kind = self._settings_kind()
+        if kind is None or kind == self._source_kind:
+            return
+        try:
+            self._source.disconnect()
+        except Exception:
+            pass
+        self._source = create_data_source(kind)
+        self._source_kind = kind
+
+    def _connect_and_subscribe(self) -> None:
+        """Connect the current source and subscribe to the current symbol."""
+        self._configure_source()
+        self._source.connect()
+        self._source.subscribe(self._symbol, self._timeframe)
 
     def _ensure_subscription(self) -> None:
         """Re-subscribe if settings symbol/timeframe changed since last call."""
@@ -44,6 +85,24 @@ class DataService:
             self._symbol = symbol
             self._timeframe = timeframe
 
+    def apply_settings(self, settings: Any | None = None) -> None:
+        """Apply settings changes and reconnect the current data source.
+
+        This is used after the Settings API persists data-source credentials or
+        symbol/timeframe changes. It deliberately reconnects, because startup
+        may have continued after a transient or credential-related connect
+        failure.
+        """
+        if settings is not None:
+            self._settings = settings
+        general = self._settings_general()
+        if general is not None:
+            self._symbol = getattr(general, "last_symbol", None) or self._symbol
+            self._timeframe = getattr(general, "last_timeframe", None) or self._timeframe
+        self._apply_source_kind_from_settings()
+        self._ensure_subscription()
+        self._connect_and_subscribe()
+
     def get_frame(self, n: int = 80) -> KlineFrame | None:
         """Return the latest *n* bars as a KlineFrame, or None if unavailable."""
         self._ensure_subscription()
@@ -53,8 +112,16 @@ class DataService:
         try:
             bars = self._source.latest_snapshot(n + 1)
         except DataSourceTransientError as exc:
-            self.last_error = str(exc)
-            return None
+            if "Not connected" in str(exc):
+                try:
+                    self._connect_and_subscribe()
+                    bars = self._source.latest_snapshot(n + 1)
+                except Exception as retry_exc:  # noqa: BLE001
+                    self.last_error = str(retry_exc)
+                    return None
+            else:
+                self.last_error = str(exc)
+                return None
         except Exception as exc:
             self.last_error = str(exc)
             return None

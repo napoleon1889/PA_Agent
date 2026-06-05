@@ -1,6 +1,8 @@
 """Tests for settings API."""
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 from fastapi.testclient import TestClient
 
 from pa_agent.web.server import create_app
@@ -57,3 +59,36 @@ class TestSettingsApi:
         data = client.get("/api/settings").json()
         assert data["provider"]["model"] == "test-model"
         assert data["provider"]["thinking"] is False
+
+    def test_update_settings_applies_data_service_settings(self) -> None:
+        """POST /api/settings reconnects the data service with new settings."""
+        data_service = MagicMock()
+        app = create_app(data_service=data_service)
+        client = TestClient(app)
+
+        response = client.post(
+            "/api/settings",
+            json={"general": {"analysis_bar_count": 100}},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "ok"
+        data_service.apply_settings.assert_called_once()
+
+    def test_update_settings_returns_data_source_error_without_losing_save(self) -> None:
+        """Invalid data-source credentials should be visible but not block saving."""
+        data_service = MagicMock()
+        data_service.apply_settings.side_effect = RuntimeError("RQData init failed")
+        app = create_app(data_service=data_service)
+        client = TestClient(app)
+
+        response = client.post(
+            "/api/settings",
+            json={"general": {"analysis_bar_count": 100}},
+        )
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["status"] == "ok"
+        assert payload["data_source_error"] == "RQData init failed"
+        assert data_service.last_error == "RQData init failed"

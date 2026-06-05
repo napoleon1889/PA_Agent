@@ -68,6 +68,22 @@ def _ensure_data_source_connected(
     data_source.subscribe(symbol, timeframe)
 
 
+def _format_data_source_error(exc: Exception) -> str:
+    """Return a user-facing data-source error message for GUI status/toast."""
+    raw = str(exc)
+    lowered = raw.lower()
+    if "rqdata" in lowered and (
+        "license" in lowered or "auth failed" in lowered or "404" in lowered
+    ):
+        return (
+            "RQData License Key 无效或未绑定。"
+            "请在设置中更新有效 License，或切换到 TradingView/MT5 数据源。"
+        )
+    if "not connected" in lowered:
+        return "数据源未连接，请检查数据源配置后重新获取数据。"
+    return f"数据源连接失败：{raw}"
+
+
 # ── AI Worker ─────────────────────────────────────────────────────────────────
 
 class _AnalysisWorker(QThread):
@@ -1317,7 +1333,7 @@ class MainWindow(QMainWindow):
                     tv_exchange=self._tv_exchange_text(),
                 )
             except Exception as exc:  # noqa: BLE001
-                msg = f"数据源连接失败：{exc}"
+                msg = _format_data_source_error(exc)
                 logger.warning(msg)
                 self._status_bar.showMessage(msg)
                 self._toast.show_toast(msg, "warning")
@@ -2405,7 +2421,7 @@ class MainWindow(QMainWindow):
                     tv_exchange=self._tv_exchange_text(),
                 )
             except Exception as exc:  # noqa: BLE001
-                msg = f"数据源连接失败：{exc}"
+                msg = _format_data_source_error(exc)
                 logger.warning(msg)
                 self._status_bar.showMessage(msg)
                 self._toast.show_toast(msg, "warning")

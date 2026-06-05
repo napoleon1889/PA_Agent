@@ -70,12 +70,27 @@ async def update_settings(request: Request, payload: dict) -> dict:
 
     save_settings(settings)
 
-    # Sync data service subscription when symbol/timeframe changes
+    data_source_error = None
+
+    # Sync data service after symbol/timeframe, provider, or credential changes.
     data_service = getattr(request.app.state, "data_service", None)
     if data_service is not None:
-        new_symbol = getattr(settings.general, "last_symbol", None)
-        new_timeframe = getattr(settings.general, "last_timeframe", None)
-        if new_symbol and new_timeframe:
-            data_service.update_subscription(new_symbol, new_timeframe)
+        try:
+            if hasattr(data_service, "apply_settings"):
+                data_service.apply_settings(settings)
+            else:
+                new_symbol = getattr(settings.general, "last_symbol", None)
+                new_timeframe = getattr(settings.general, "last_timeframe", None)
+                if new_symbol and new_timeframe:
+                    data_service.update_subscription(new_symbol, new_timeframe)
+        except Exception as exc:  # noqa: BLE001
+            data_source_error = str(exc)
+            try:
+                data_service.last_error = data_source_error
+            except Exception:
+                pass
 
-    return {"status": "ok"}
+    result = {"status": "ok"}
+    if data_source_error:
+        result["data_source_error"] = data_source_error
+    return result
