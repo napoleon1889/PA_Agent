@@ -20,6 +20,7 @@
         <span class="pill green" style="cursor:pointer;" @click="showModelDropdown=!showModelDropdown">
           {{ modelLabel }} ▾
         </span>
+        <span class="pill" style="cursor:pointer;" @click="showTvDialog=true">📺 数据源</span>
         <span class="pill" style="cursor:pointer;" @click="showSettingsModal=true">⚙ 设置</span>
       </header>
 
@@ -165,6 +166,7 @@
             <button class="tab" :class="{active: aiView==='debug'}" @click="aiView='debug'"><span class="tab-icon">🐛</span>调试</button>
             <button class="tab" :class="{active: aiView==='prompts'}" @click="aiView='prompts'"><span class="tab-icon">📝</span>提示词</button>
             <button class="tab" :class="{active: aiView==='demo'}" @click="aiView='demo'"><span class="tab-icon">▶</span>演示</button>
+            <button class="tab" :class="{active: aiView==='flow'}" @click="aiView='flow'"><span class="tab-icon">🔀</span>决策流</button>
           </nav>
 
           <div class="summary-strip" v-if="decision">
@@ -360,6 +362,23 @@
             </div>
           </div>
 
+          <!-- Decision Flow View -->
+          <div class="flow-layout" v-if="aiView==='flow'">
+            <div class="flow-canvas-wrap">
+              <canvas ref="flowCanvas"></canvas>
+              <div class="flow-controls" v-if="mergedTrace.length > 0">
+                <button class="flow-btn" @click="resetFlowView" title="重置视图">⟲</button>
+                <button class="flow-btn" @click="zoomFlow(1.15)" title="放大">＋</button>
+                <button class="flow-btn" @click="zoomFlow(0.87)" title="缩小">－</button>
+                <span class="flow-hint">拖拽平移 · 滚轮缩放 · 双击节点查看详情</span>
+              </div>
+              <div v-else style="position:absolute;inset:0;display:grid;place-items:center;color:var(--fg-3);font-size:12px;padding:16px;text-align:center;">
+                暂无决策流数据 · 完成一次分析后显示<br>
+                <span style="font-size:11px;color:var(--fg-3);margin-top:4px;display:block;">每个节点展示 AI 在决策树中的路径走向</span>
+              </div>
+            </div>
+          </div>
+
           <div class="followup">
             <input v-model="followupText" placeholder="追问当前分析..." @keyup.enter="sendFollowup" />
             <div class="followup-actions">
@@ -476,12 +495,39 @@
       </div>
     </div>
 
+    <!-- TV Connectivity Dialog -->
+    <div v-if="showTvDialog" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:10000;display:grid;place-items:center;" @click.self="showTvDialog=false">
+      <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:20px;width:480px;max-width:95vw;max-height:90vh;display:flex;flex-direction:column;">
+        <h3 style="margin-bottom:16px;font-size:15px;flex-shrink:0;">📺 数据源切换</h3>
+        <div style="overflow:auto;flex:1;min-height:0;display:grid;gap:8px;padding-right:4px;">
+          <div v-for="src in dataSources" :key="src.id"
+               @click="switchSource(src.id)"
+               style="display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--border);border-radius:8px;cursor:pointer;transition:border-color .12s,background .12s;"
+               :style="{borderColor: src.is_active ? 'var(--accent-3)' : 'var(--border)', background: src.is_active ? 'rgba(56,189,248,0.08)' : 'var(--surface-1)'}">
+            <div style="width:10px;height:10px;border-radius:50%;flex-shrink:0;"
+                 :style="{background: src.is_active ? 'var(--success)' : 'var(--fg-3)', boxShadow: src.is_active ? '0 0 6px rgba(34,197,94,0.5)' : 'none'}"></div>
+            <div style="flex:1;min-width:0;">
+              <div style="font-weight:700;font-size:13px;color:var(--fg);">{{ src.label }}</div>
+              <div style="font-size:11px;color:var(--fg-3);font-family:var(--font-mono);">默认: {{ src.default_symbol }}</div>
+            </div>
+            <span v-if="src.is_active" class="pill green" style="font-size:10px;height:20px;padding:0 8px;">当前</span>
+            <span v-else-if="!src.ready" class="pill" style="font-size:10px;height:20px;padding:0 8px;color:var(--fg-3);">未就绪</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;padding-top:12px;border-top:1px solid var(--border);margin-top:12px;flex-shrink:0;">
+          <button class="button secondary" @click="refreshSources">刷新</button>
+          <button class="button secondary" @click="showTvDialog=false">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <div class="toast" :class="[toastType, {show: toastShow}]">{{ toastMsg }}</div>
   </div>
 
   <script type="module">
     import { fetchSnapshot, submitAnalysis as apiSubmitAnalysis, fetchSettings, saveSettings, fetchLedger, submitFollowup, fetchDebugTurns as apiFetchDebugTurns, fetchRecords, fetchRecord } from "/static/js/api.js";
     import { createStream } from "/static/js/stream.js";
+    import { initDecisionFlow } from "/static/js/decision_flow.js";
 
     const { createApp, ref, computed, onMounted, onUnmounted, watch, nextTick } = Vue;
 
@@ -489,6 +535,7 @@
       setup() {
         // Refs
         const klineCanvas = ref(null);
+        const flowCanvas = ref(null);
         const chartWrap = ref(null);
         const priceAxis = ref(null);
         const timeAxis = ref(null);
@@ -512,9 +559,12 @@
         const analysisElapsedSeconds = ref(null);
         const followupText = ref("");
         const showSettingsModal = ref(false);
+        const showTvDialog = ref(false);
         const showApiKey = ref(false);
         const showRqKey = ref(false);
         const showModelDropdown = ref(false);
+        const dataSources = ref([]);
+        const latestRecord = ref(null);
         const debugTurns = ref([]);
         const debugTurnIndex = ref(0);
         const demoRecords = ref([]);
@@ -561,6 +611,7 @@
         // Canvas
         let ctx = null;
         let cleanupStream = null;
+        let cleanupFlow = null;
         let canvasDpr = 1;
 
         const barCount = computed(() => frame.value?.bars?.length || 0);
@@ -776,6 +827,52 @@
           loadRecord(demoRecords.value[idx].filename);
         }
 
+        function resetFlowView() {
+          if (cleanupFlow) { cleanupFlow(); cleanupFlow = null; }
+          cleanupFlow = initDecisionFlow({
+            canvas: flowCanvas.value,
+            trace: mergedTrace.value,
+            container: chartWrap.value,
+          });
+        }
+        function zoomFlow(factor) {
+          if (!flowCanvas.value) return;
+          const rect = flowCanvas.value.getBoundingClientRect();
+          const ev = new WheelEvent("wheel", {
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2,
+            deltaY: factor > 1 ? -100 : 100,
+            bubbles: true,
+            cancelable: true,
+          });
+          flowCanvas.value.dispatchEvent(ev);
+        }
+
+        /* ---- TV connectivity ---- */
+        async function refreshSources() {
+          try {
+            const res = await fetch("/api/data/sources");
+            dataSources.value = (await res.json()).sources || [];
+          } catch (e) {
+            showToast("加载数据源失败", "warn");
+          }
+        }
+        async function switchSource(srcId) {
+          settings.value.last_data_source = srcId;
+          showTvDialog.value = false;
+          showToast(`已切换至 ${srcId}`, "ok");
+          try { await fetchData(); } catch {}
+        }
+
+        /* ---- auto-incremental preflight ---- */
+        async function checkLatestRecord() {
+          try {
+            const res = await fetch(`/api/analysis/latest?symbol=${encodeURIComponent(settings.value.last_symbol)}&timeframe=${encodeURIComponent(settings.value.last_timeframe)}`);
+            if (res.ok) latestRecord.value = await res.json();
+            else latestRecord.value = null;
+          } catch { latestRecord.value = null; }
+        }
+
         function showToast(msg, type = "ok") {
           toastMsg.value = msg;
           toastType.value = type;
@@ -793,7 +890,22 @@
           else if (state === "error") flowStep.value = 3;
         }
 
-        watch(aiView, (v) => { document.body.dataset.view = v; });
+        watch(aiView, (v) => {
+          document.body.dataset.view = v;
+          if (v === 'flow') {
+            nextTick(() => {
+              if (cleanupFlow) { cleanupFlow(); cleanupFlow = null; }
+              cleanupFlow = initDecisionFlow({
+                canvas: flowCanvas.value,
+                trace: mergedTrace.value,
+                container: chartWrap.value,
+              });
+            });
+          } else if (cleanupFlow) {
+            cleanupFlow();
+            cleanupFlow = null;
+          }
+        });
         watch(appState, (s) => { document.body.dataset.state = s; });
 
         // ==================== Canvas Drawing ====================
@@ -1382,6 +1494,12 @@
           // Load initial data
           await fetchData();
 
+          // Load data sources for TV dialog
+          refreshSources();
+
+          // Preflight: check latest record for auto-incremental
+          checkLatestRecord();
+
           // Start SSE stream
           if (isLive.value) {
             cleanupStream = createStream((data) => {
@@ -1410,12 +1528,13 @@
           chartWrap.value?.removeEventListener("mousemove", onMouseMove);
           chartWrap.value?.removeEventListener("mouseleave", onMouseLeave);
           if (cleanupStream) cleanupStream();
+          if (cleanupFlow) cleanupFlow();
           if (ledgerInterval) clearInterval(ledgerInterval);
           if (nowTimer) clearInterval(nowTimer);
         });
 
         return {
-          klineCanvas, chartWrap, priceAxis, timeAxis, crosshair, crossV, crossH, tooltip,
+          klineCanvas, flowCanvas, chartWrap, priceAxis, timeAxis, crosshair, crossV, crossH, tooltip,
           frame, analyzing, decision, reasoningText, appState, aiView, isLive, waitForClose,
           flowStep, streamMessages, followupText, showSettingsModal, settings,
           showApiKey, showRqKey, showModelDropdown,
@@ -1430,6 +1549,8 @@
           demoRecords, demoLoading, demoCurrent, speedProfile,
           showToast, setState, fetchData, submitAnalysis, submitIncremental, toggleLive, sendFollowup, saveAndClose,
           answerClass, formatRawResponse, fetchDebugTurns, loadRecordList, loadRecord, playNextRecord, applySpeedProfile,
+          resetFlowView, zoomFlow,
+          showTvDialog, dataSources, latestRecord, refreshSources, switchSource, checkLatestRecord,
         };
       }
     }).mount("#app");

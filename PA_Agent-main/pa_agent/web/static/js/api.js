@@ -80,3 +80,9 @@ export async function fetchRecord(filename) {
     if (!res.ok) throw new Error(await errorMessage(res));
     return res.json();
 }
+
+export async function fetchSources() {
+    const res = await fetch(`${API_BASE}/api/data/sources`);
+    if (!res.ok) throw new Error(await errorMessage(res));
+    return res.json();
+}
