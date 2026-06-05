@@ -16,14 +16,18 @@ def _sse_data(content: str, event_name: str) -> str | None:
     json.dumps escapes non-ASCII by default, so we compare against JSON-encoded
     payloads rather than raw Unicode strings.
     """
-    for line in content.splitlines():
+    lines = content.splitlines()
+    for i, line in enumerate(lines):
         if line.startswith(f"event: {event_name}"):
-            # The next line is the data payload
-            idx = content.index(line)
-            rest = content[idx + len(line):]
-            data_line = rest.split("\n", 1)[0]
-            if data_line.startswith("data: "):
-                return data_line[len("data: "):]
+            # The data payload follows the event line (possibly separated by a blank line).
+            for j in range(i + 1, len(lines)):
+                candidate = lines[j]
+                if candidate.startswith("data: "):
+                    return candidate[len("data: "):]
+                if candidate and not candidate.startswith(":"):
+                    # Skip blank lines / comments between event and data.
+                    continue
+            return None
     return None
 
 
@@ -134,3 +138,26 @@ class TestFollowupApi:
         assert data is not None
         parsed = json.loads(data)
         assert "Chat failed" in parsed["message"]
+
+    def test_create_app_auto_wires_followup_service_from_analysis_session(self):
+        """Lightweight app factory callers can still use follow-up chat."""
+        mock_chat_session = MagicMock()
+        mock_chat_session._turn = 0
+        mock_chat_session.send.return_value = MagicMock(content="reply")
+
+        svc = AnalysisService(orchestrator=None)
+        svc._chat_session = mock_chat_session
+
+        app = create_app(analysis_service=svc)
+        client = TestClient(app)
+
+        response = client.post(
+            "/api/analysis/followup",
+            json={"text": "why wait?"},
+        )
+
+        assert response.status_code == 200
+        assert "event: followup_reply" in response.text
+        data = _sse_data(response.text, "followup_reply")
+        assert data is not None
+        assert json.loads(data)["content"] == "reply"
