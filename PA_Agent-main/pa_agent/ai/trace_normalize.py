@@ -57,6 +57,10 @@ _NODE_ANSWER_BY_ID: dict[str, dict[str, tuple[str, str]]] = {
     "6.2": {
         "普通交易区间": ("是", "trading_range"),
         "普通区间": ("是", "trading_range"),
+        "趋势型交易区间": ("是", "trending_tr"),
+        "趋势型区间": ("是", "trending_tr"),
+        "普通交易区间": ("是", "trading_range"),
+        "普通区间": ("是", "trading_range"),
         "普通": ("是", "trading_range"),
         "趋势型交易区间": ("是", "trending_tr"),
         "趋势型区间": ("是", "trending_tr"),
@@ -498,9 +502,12 @@ def normalize_trace_item(
     nid = str(item.get("node_id", ""))
 
     ans = str(item.get("answer", "")).strip()
-    if ans and lenient:
+    if ans:
         resolved = _resolve_trace_answer(nid, ans)
-        if resolved is not None:
+        # Node-specific mappings are structural repairs (e.g. 6.2 answer
+        # says "普通交易区间"; the schema answer is "是" and type lives in branch).
+        # Generic synonym repairs remain lenient-only.
+        if resolved is not None and (lenient or nid in _NODE_ANSWER_BY_ID):
             new_ans, branch = resolved
             if new_ans != ans:
                 logger.debug(

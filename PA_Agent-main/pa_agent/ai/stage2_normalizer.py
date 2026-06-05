@@ -25,6 +25,16 @@ _NO_ORDER_PRICE_FIELDS = (
     "entry_rule",
 )
 
+_NEXT_BAR_FEATURES_USED_ALLOWED = frozenset(
+    {
+        "stage1_diagnosis",
+        "kline_features",
+        "analysis_history",
+        "experience_library",
+        "stage2_decision",
+    }
+)
+
 
 def _trace_node_answer(trace: Any, node_id: str) -> str | None:
     if not isinstance(trace, list):
@@ -219,7 +229,11 @@ def _normalize_next_bar_prediction(prediction: dict[str, Any]) -> None:
     feats = prediction.get("features_used")
     if not isinstance(feats, list):
         feats = []
-    feats = [f for f in feats if isinstance(f, str)]
+    feats = [
+        f
+        for f in feats
+        if isinstance(f, str) and f in _NEXT_BAR_FEATURES_USED_ALLOWED
+    ]
     if "stage1_diagnosis" not in feats:
         feats.insert(0, "stage1_diagnosis")
     seen: set[str] = set()

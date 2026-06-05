@@ -93,6 +93,19 @@ def test_normalize_next_bar_prediction_features_used_min_set():
     assert pred["features_used"][0] == "stage1_diagnosis"
 
 
+def test_normalize_next_bar_prediction_drops_unknown_features_used():
+    """Schema-unknown features_used values are dropped before validation."""
+    pred = {
+        "direction": "neutral",
+        "probabilities": {"bullish": 30, "bearish": 30, "neutral": 40},
+        "reasoning": "test",
+        "unpredictable": False,
+        "features_used": ["stage1_diagnosis", "kline_features", "bar_by_bar_summary"],
+    }
+    _normalize_next_bar_prediction(pred)
+    assert pred["features_used"] == ["stage1_diagnosis", "kline_features"]
+
+
 def test_normalize_next_bar_prediction_reasoning_truncation():
     """Reasoning > 1500 chars gets truncated with ellipsis."""
     pred = {
@@ -399,6 +412,75 @@ def test_section14_pass_reason_does_not_coerce_trade_to_no_order() -> None:
     assert out["decision"]["entry_price"] == 1179
     assert out["terminal"]["outcome"] == "trade"
     assert out["decision_trace"][1]["answer"] == "否"
+
+
+def test_normalize_stage2_coerces_range_type_answer_to_branch() -> None:
+    payload = {
+        "decision": {
+            "order_type": "不下单",
+            "order_direction": None,
+            "entry_price": None,
+            "take_profit_price": None,
+            "stop_loss_price": None,
+            "reasoning": "test",
+            "diagnosis_confidence": 70,
+            "diagnosis_confidence_reasoning": "test",
+            "trade_confidence": 40,
+            "trade_confidence_reasoning": "test",
+            "estimated_win_rate": None,
+            "estimated_win_rate_reasoning": "test",
+            "key_factors": [],
+            "watch_points": [],
+            "risk_assessment": "test",
+            "invalidation_condition": "test",
+        },
+        "diagnosis_summary": {
+            "cycle_position": "trading_range",
+            "direction": "neutral",
+            "key_signals": [],
+        },
+        "bar_analysis": {
+            "always_in": "neutral",
+            "last_closed_bar": "K1",
+            "bar_type": "inside",
+            "signal_bar": {"bar": "K2", "quality": "medium", "pattern": "none", "reason": "test"},
+            "entry_bar": {
+                "bar": None,
+                "strength": "not_triggered",
+                "follow_through": None,
+                "still_valid": None,
+                "freshness": "pending",
+            },
+            "second_entry": {"is_second_entry": False, "type": "none"},
+        },
+        "decision_trace": [
+            {
+                "node_id": "6.2",
+                "section": "交易区间",
+                "question": "是普通交易区间还是趋势型交易区间？",
+                "answer": "普通交易区间",
+                "reason": "方向中性，EMA水平",
+                "skipped": False,
+                "bar_range": "K20-K1",
+            }
+        ],
+        "terminal": {"node_id": "9.0", "outcome": "wait", "label": "等待"},
+        "next_bar_prediction": {
+            "direction": "neutral",
+            "probabilities": {"bullish": 30, "bearish": 30, "neutral": 40},
+            "reasoning": "test",
+            "unpredictable": False,
+            "features_used": ["stage1_diagnosis", "kline_features"],
+        },
+    }
+
+    out = normalize_stage2(payload)
+
+    assert out["decision_trace"][0]["answer"] == "是"
+    assert out["decision_trace"][0]["branch"] == "trading_range"
+
+    result = schema_test_validator().validate("stage2", json.dumps(out, ensure_ascii=False))
+    assert isinstance(result, Ok)
 
 
 def test_signal_bar_bumped_when_same_seq_as_entry() -> None:
