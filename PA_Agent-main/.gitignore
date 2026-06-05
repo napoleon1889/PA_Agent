@@ -33,6 +33,14 @@ records/**/*
 experience/**/*
 !experience/**/.gitkeep
 
+# ── Built UI output (rebuild from pa_agent/webui-frontend) ────────────────────
+pa_agent/web/static/webui/
+
+# ── Local runtime / scratch files ─────────────────────────────────────────────
+webui.log
+data/
+tmp_pytest/
+
 # ── OS / editor ───────────────────────────────────────────────────────────────
 Thumbs.db
 Desktop.ini
