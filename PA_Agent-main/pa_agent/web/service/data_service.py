@@ -4,7 +4,11 @@ from __future__ import annotations
 from typing import Any
 
 from pa_agent.data.base import DataSource, DataSourceTransientError, KlineFrame
-from pa_agent.data.factory import create_data_source, normalize_data_source_kind
+from pa_agent.data.factory import (
+    configure_data_source,
+    create_data_source,
+    normalize_data_source_kind,
+)
 from pa_agent.data.snapshot import build_live_frame
 
 
@@ -38,13 +42,7 @@ class DataService:
 
     def _configure_source(self) -> None:
         """Apply provider-specific settings to the current source."""
-        general = self._settings_general()
-        if general is None:
-            return
-        if hasattr(self._source, "set_license"):
-            self._source.set_license(getattr(general, "rqdata_license_key", "") or "")
-        if hasattr(self._source, "set_exchange"):
-            self._source.set_exchange(getattr(general, "last_tradingview_exchange", "") or "")
+        configure_data_source(self._source, self._source_kind, self._settings)
 
     def _apply_source_kind_from_settings(self) -> None:
         """Replace the source if settings selected a different provider."""

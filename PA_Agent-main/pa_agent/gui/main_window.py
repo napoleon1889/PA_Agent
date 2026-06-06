@@ -58,11 +58,10 @@ def _ensure_data_source_connected(
     if data_source is None or getattr(data_source, "_connected", False):
         return
 
-    if hasattr(data_source, "set_license") and settings is not None:
-        license_key = getattr(getattr(settings, "general", None), "rqdata_license_key", "") or ""
-        data_source.set_license(license_key)
-    if tv_exchange is not None and hasattr(data_source, "set_exchange"):
-        data_source.set_exchange(tv_exchange)
+    from pa_agent.data.factory import configure_data_source
+
+    kind = getattr(getattr(settings, "general", None), "last_data_source", None)
+    configure_data_source(data_source, kind, settings, tv_exchange=tv_exchange)
 
     data_source.connect()
     data_source.subscribe(symbol, timeframe)
@@ -903,9 +902,7 @@ class MainWindow(QMainWindow):
                 self._tf_combo.setCurrentText(A_SHARE_DEFAULT_TIMEFRAME)
 
     def _apply_tv_exchange_to_source(self, data_source: Any) -> None:
-        from pa_agent.data.tradingview import TradingViewSource
-
-        if isinstance(data_source, TradingViewSource):
+        if hasattr(data_source, "set_exchange"):
             data_source.set_exchange(self._tv_exchange_text())
 
     def _on_tv_probe_status(self, symbol: str, exchange: str, label: str) -> None:
@@ -1087,7 +1084,11 @@ class MainWindow(QMainWindow):
     def _switch_data_source(self, kind: str) -> None:
         """Replace ctx.data_source, reconnect, and restart RefreshLoop."""
         from pa_agent.config.settings import save_settings
-        from pa_agent.data.factory import create_data_source, data_source_label
+        from pa_agent.data.factory import (
+            configure_data_source,
+            create_data_source,
+            data_source_label,
+        )
 
         if self._switching:
             return
@@ -1129,16 +1130,10 @@ class MainWindow(QMainWindow):
 
             new_source = create_data_source(kind)
             # Wire auto-probe status callback for TV
-            from pa_agent.data.tradingview import TradingViewSource
-            if isinstance(new_source, TradingViewSource):
+            if hasattr(new_source, "on_probe_status"):
                 new_source.on_probe_status = self._on_tv_probe_status
-            # Pass RQData license key before connect()
-            from pa_agent.data.rqdata import RQDataSource
-            if isinstance(new_source, RQDataSource):
-                settings = getattr(self._ctx, "settings", None)
-                if settings is not None:
-                    license_key = getattr(settings.general, "rqdata_license_key", "") or ""
-                    new_source.set_license(license_key)
+            settings = getattr(self._ctx, "settings", None)
+            configure_data_source(new_source, kind, settings)
             new_source.connect()
             self._apply_tv_exchange_to_source(new_source)
             new_source.subscribe(symbol, timeframe)

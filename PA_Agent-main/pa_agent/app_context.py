@@ -39,7 +39,11 @@ class AppContext:
         from pa_agent.util.logging import configure_logging, update_api_key
         from pa_agent.util.event_bus import EventBus
         from pa_agent.util.mask_secret import mask_secret
-        from pa_agent.data.factory import create_data_source, normalize_data_source_kind
+        from pa_agent.data.factory import (
+            configure_data_source,
+            create_data_source,
+            normalize_data_source_kind,
+        )
         from pa_agent.ai.deepseek_client import DeepSeekClient
         from pa_agent.ai.prompt_assembler import PromptAssembler
         from pa_agent.ai.router import route_strategy_files
@@ -65,17 +69,8 @@ class AppContext:
         )
         data_source = create_data_source(ds_kind)
 
-        # Pre-configure data-source credentials before connect()
-        if ds_kind == "tradingview":
-            from pa_agent.data.tradingview import TradingViewSource
-            if isinstance(data_source, TradingViewSource):
-                saved_exchange = getattr(settings.general, 'last_tradingview_exchange', '') or ''
-                data_source.set_exchange(saved_exchange)
-        if ds_kind == "rqdata":
-            from pa_agent.data.rqdata import RQDataSource
-            if isinstance(data_source, RQDataSource):
-                license_key = getattr(settings.general, 'rqdata_license_key', '') or ''
-                data_source.set_license(license_key)
+        # Pre-configure credentials/exchange before connect().
+        configure_data_source(data_source, ds_kind, settings)
 
         # Subscribe to the last-used symbol/timeframe from settings
         try:
