@@ -1,4 +1,4 @@
-"""E2E smoke test - happy path: two-stage analysis produces a trading decision.
+"""E2E smoke test — happy path: two-stage analysis produces a trading decision.
 
 Task 19.1
 """
@@ -12,6 +12,7 @@ import pytest
 from pa_agent.app_context import AppContext
 from tests.fixtures.kline_bars import make_newest_first_bars
 from tests.fixtures.validators import schema_test_validator
+from pa_agent.ai.router import route_strategy_files
 
 from tests.fixtures.ai_payloads import VALID_STAGE1, VALID_STAGE2_ORDER
 
@@ -81,13 +82,13 @@ def test_happy_path_shows_trading_decision(qtbot, tmp_path):
         timeout=10_000,
     )
 
-    # DecisionPanel should show a trading decision (not '不下单')
+    # DecisionPanel should show a trading decision (not 不下单)
     conclusion_text = window._decision_panel._conclusion_label.text()
     assert "不下单" not in conclusion_text, (
         f"Expected a trading decision, got: {conclusion_text!r}"
     )
-    assert conclusion_text != "--", (
-        "DecisionPanel still shows default '--', expected a decision"
+    assert conclusion_text != "—", (
+        "DecisionPanel still shows default '—', expected a decision"
     )
 
     # PendingWriter.save_full should have been called

@@ -48,6 +48,19 @@ def _trace_node_answer(trace: Any, node_id: str) -> str | None:
 
 
 def _section14_violated(trace: Any) -> bool:
+    """Return True only when §14 answer is 是 AND the reason text confirms a violation.
+
+    Background: §14 question is "是否触犯禁止行为清单？"
+      answer=是  → violated (程序强制 order_type=不下单)
+      answer=否  → not violated (can proceed)
+
+    Some models incorrectly write answer=是 to mean "I completed the scan (no violations)".
+    To guard against this common mistake we cross-check the reason text: if it contains
+    explicit denial phrases (未触犯 / 未违反 / 无触犯 / 通过) we do NOT treat it as a
+    violation.  This is a safety hatch — the prompt now clearly specifies answer=否 for
+    the no-violation case, so future outputs should be correct.
+    """
+    _DENIAL_PHRASES = ("未触犯", "未违反", "无触犯", "无违规", "通过扫描", "扫描通过", "无禁止", "未触发")
     if not isinstance(trace, list):
         return False
     for item in trace:
@@ -56,22 +69,20 @@ def _section14_violated(trace: Any) -> bool:
         nid = str(item.get("node_id", "")).strip()
         if not nid.startswith("14"):
             continue
-        answer = str(item.get("answer", "")).strip()
+        if str(item.get("answer", "")).strip() != "是":
+            continue
+        # answer=是: check reason for denial phrases before treating as violation
         reason = str(item.get("reason", "") or "")
-        pass_tokens = (
-            "未触犯",
-            "未违反",
-            "未触发",
-            "不存在触犯",
-            "无禁止",
-            "全部通过",
-            "均通过",
-        )
-        if answer == "是" and any(token in reason for token in pass_tokens):
+        if any(phrase in reason for phrase in _DENIAL_PHRASES):
+            # AI wrote answer=是 but reason says no violation — ignore (AI used wrong answer)
             item["answer"] = "否"
-            return False
-        if answer == "是":
-            return True
+            logger.debug(
+                "_section14_violated: node %s answer=是 but reason contains denial phrase; "
+                "treating as NOT violated (AI should use answer=否 for no-violation)",
+                nid,
+            )
+            continue
+        return True
     return False
 
 
@@ -216,6 +227,95 @@ def _coerce_decision_when_trade_metrics_fail(
     return True
 
 
+def _normalize_next_cycle_prediction(prediction: dict[str, Any]) -> None:
+    """In-place normalize next_cycle_prediction common model quirks. Idempotent."""
+    from pa_agent.ai.cycle_enums import CYCLE_ORDER
+
+    if not isinstance(prediction, dict):
+        return
+
+    # 1. unpredictable fallback
+    unpredictable = bool(prediction.get("unpredictable", False))
+    prediction["unpredictable"] = unpredictable
+
+    # 2. features_used: ensure list, dedup, minimum set
+    feats = prediction.get("features_used")
+    if not isinstance(feats, list):
+        feats = []
+    feats = [f for f in feats if isinstance(f, str)]
+    if "stage1_diagnosis" not in feats:
+        feats.insert(0, "stage1_diagnosis")
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for f in feats:
+        if f not in seen:
+            deduped.append(f)
+            seen.add(f)
+    prediction["features_used"] = deduped
+
+    # 3. reasoning truncation
+    reasoning = prediction.get("reasoning")
+    if isinstance(reasoning, str) and len(reasoning) > 1500:
+        prediction["reasoning"] = reasoning[:1499] + "…"
+    elif not isinstance(reasoning, str):
+        prediction["reasoning"] = ""
+
+    if unpredictable:
+        # unpredictable → force cycle / direction / probabilities = null
+        prediction["cycle"] = None
+        prediction["direction"] = None
+        prediction["probabilities"] = None
+        return
+
+    # 4. probabilities integer rounding, clamping, and sum normalization
+    probs = prediction.get("probabilities")
+    if isinstance(probs, dict):
+        normalized: dict[str, int] = {}
+        for key in CYCLE_ORDER:
+            raw = probs.get(key)
+            try:
+                value = int(round(float(raw))) if raw is not None else 0
+            except (TypeError, ValueError):
+                value = 0
+            normalized[key] = max(0, min(100, value))
+
+        # Auto-rescale if sum is outside [99, 101] (model arithmetic error)
+        total = sum(normalized[k] for k in CYCLE_ORDER)
+        if total > 0 and not (99 <= total <= 101):
+            scale = 100.0 / total
+            rescaled = {k: int(round(normalized[k] * scale)) for k in CYCLE_ORDER}
+            # Fix rounding residual so sum == 100
+            diff = 100 - sum(rescaled[k] for k in CYCLE_ORDER)
+            if diff != 0:
+                # Add/subtract from the largest bucket
+                biggest = max(CYCLE_ORDER, key=lambda k: rescaled[k])
+                rescaled[biggest] = max(0, rescaled[biggest] + diff)
+            normalized = rescaled
+            logger.debug(
+                "next_cycle_prediction probabilities rescaled (sum was %d -> 100)", total
+            )
+
+        prediction["probabilities"] = normalized
+
+        # 5. cycle = argmax, tie-break by CYCLE_ORDER literal order
+        max_value = max(normalized[k] for k in CYCLE_ORDER)
+        # First winner in CYCLE_ORDER order
+        argmax_cycle = next(k for k in CYCLE_ORDER if normalized[k] == max_value)
+
+        model_cycle = str(prediction.get("cycle") or "").strip().lower()
+        if model_cycle != argmax_cycle:
+            logger.debug(
+                "next_cycle_prediction cycle %r -> %r (argmax of %s)",
+                model_cycle, argmax_cycle, normalized,
+            )
+            prediction["cycle"] = argmax_cycle
+
+    # direction: keep model value; only type-coerce non-string to None
+    direction = prediction.get("direction")
+    if direction is not None and not isinstance(direction, str):
+        prediction["direction"] = None
+
+
 def _normalize_next_bar_prediction(prediction: dict[str, Any]) -> None:
     """In-place normalize next_bar_prediction common model quirks. Idempotent."""
     if not isinstance(prediction, dict):
@@ -261,13 +361,29 @@ def _normalize_next_bar_prediction(prediction: dict[str, Any]) -> None:
     probs = prediction.get("probabilities")
     if isinstance(probs, dict):
         normalized: dict[str, int] = {}
-        for key in ("bullish", "bearish", "neutral"):
+        bar_order = ("bullish", "bearish", "neutral")
+        for key in bar_order:
             raw = probs.get(key)
             try:
                 value = int(round(float(raw))) if raw is not None else 0
             except (TypeError, ValueError):
                 value = 0
             normalized[key] = max(0, min(100, value))
+
+        # Auto-rescale if sum is outside [99, 101] (model arithmetic error)
+        total = sum(normalized[k] for k in bar_order)
+        if total > 0 and not (99 <= total <= 101):
+            scale = 100.0 / total
+            rescaled = {k: int(round(normalized[k] * scale)) for k in bar_order}
+            diff = 100 - sum(rescaled[k] for k in bar_order)
+            if diff != 0:
+                biggest = max(bar_order, key=lambda k: rescaled[k])
+                rescaled[biggest] = max(0, rescaled[biggest] + diff)
+            normalized = rescaled
+            logger.debug(
+                "next_bar_prediction probabilities rescaled (sum was %d -> 100)", total
+            )
+
         prediction["probabilities"] = normalized
 
         # 5. direction = argmax (R3.3) — respect model choice on ties
@@ -315,6 +431,7 @@ def normalize_stage2(
     normalization_mode: str = "strict",
     kline_frame: Any = None,
     decision_stance: str | None = None,
+    stage1_json: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return a copy of *obj* with decision_trace quirks corrected."""
     out = copy.deepcopy(obj)
@@ -335,18 +452,54 @@ def normalize_stage2(
             decision.get("entry_basis_bar"),
         )
     _coerce_decision_when_trade_metrics_fail(out, decision_stance=decision_stance)
+
+    # ── DecisionNodeEngine: fill §9.1/§9.2/§9.3/§9.5/§11 ─────────────────────
+    if kline_frame is not None:
+        try:
+            from pa_agent.ai.decision_nodes import DecisionNodeEngine
+            DecisionNodeEngine.apply_stage2(out, kline_frame, stage1_json)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("DecisionNodeEngine.apply_stage2 failed: %s", exc)
+
     normalize_stage2_traces(
         out,
         normalization_mode=normalization_mode,
         default_max_seq=frame_max,
     )
+    _coerce_decision_when_trade_metrics_fail(out, decision_stance=decision_stance)
+    _coerce_decision_no_order(out)
     decision = out.get("decision")
+    terminal = out.get("terminal")
+    if (
+        isinstance(decision, dict)
+        and decision.get("order_type") == "不下单"
+        and isinstance(terminal, dict)
+        and str(terminal.get("node_id", "")).strip() == "10.3"
+    ):
+        _set_trace_node_answer(
+            out.get("decision_trace"),
+            "10.3",
+            "否",
+            reason_suffix="（程序终态同步：交易者方程/盈亏比未通过，保持不下单。）",
+        )
     if isinstance(decision, dict) and decision.get("order_type") == "不下单":
         # A no-order decision must satisfy the schema "then" branch:
         # all price fields + direction must be null.
         for field in _NO_ORDER_PRICE_FIELDS:
             decision[field] = None
         decision["estimated_win_rate"] = None
+        trace = out.get("decision_trace")
+        if isinstance(trace, list):
+            for item in trace:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("node_id", "")).strip() != "10.3":
+                    continue
+                item["answer"] = "否"
+                base = str(item.get("reason", "") or "").strip()
+                suffix = "（程序终态同步：最终决策为不下单，交易者方程视为未通过。）"
+                if suffix not in base:
+                    item["reason"] = f"{base}{suffix}".strip()
 
     bar_analysis = out.get("bar_analysis")
     decision = out.get("decision")
@@ -377,5 +530,10 @@ def normalize_stage2(
     pred = out.get("next_bar_prediction")
     if isinstance(pred, dict):
         _normalize_next_bar_prediction(pred)
+
+    # Next cycle prediction normalization (only when field exists)
+    pred_c = out.get("next_cycle_prediction")
+    if isinstance(pred_c, dict):
+        _normalize_next_cycle_prediction(pred_c)
 
     return out
