@@ -37,6 +37,15 @@ def test_strip_fences_includes_repair():
     assert isinstance(obj["decision_trace"], list)
 
 
+def test_strip_fences_original_mode_repairs_semicolon_separators():
+    """Original mode should keep upstream semicolon separator repair."""
+    raw = '{"a": "one"; "b": 2}'
+
+    obj = json.loads(_strip_fences(raw))
+
+    assert obj == {"a": "one", "b": 2}
+
+
 # ── T2: Schema backward-compatibility tests ──────────────────────────────────
 
 

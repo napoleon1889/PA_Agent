@@ -79,10 +79,29 @@ def test_validator_repairs_stray_quote_in_stage2():
 
     # The validator should repair it
     validator = JsonValidator()
-    result = validator.validate("stage2", raw)
+    result = validator.validate("stage2", raw, analysis_mode="optimized")
     from pa_agent.ai.json_validator import Ok
     assert isinstance(result, Ok), f"Expected Ok but got {type(result).__name__}: {getattr(result, 'message', '')}"
     assert result.obj["decision"]["order_type"] == "不下单"
+
+
+def test_original_mode_does_not_use_local_aggressive_quote_repair():
+    """Original mode should stay aligned with upstream syntax handling."""
+    raw = (
+        '{"decision": {"order_type": "涓嶴笅鍗?, "order_direction": null, '
+        '"entry_price": null, "take_profit_price": null, "stop_loss_price": null, '
+        '"reasoning": "text with "quotes" inside", '
+        '"diagnosis_confidence": 62}, '
+        '"diagnosis_summary": {"cycle_position": "trading_range", "direction": "neutral"}}'
+    )
+
+    validator = JsonValidator()
+    result = validator.validate("stage2", raw, analysis_mode="original")
+
+    from pa_agent.ai.json_validator import ValidationError
+
+    assert isinstance(result, ValidationError)
+    assert result.category == "a"
 
 
 if __name__ == "__main__":

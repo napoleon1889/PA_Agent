@@ -348,6 +348,83 @@ def test_coerce_decision_when_103_no_but_prices_remain() -> None:
     assert isinstance(result, Ok)
 
 
+def _payload_103_no_but_prices_remain() -> dict:
+    return {
+        "decision": {
+            "order_direction": "做多",
+            "order_type": "突破单",
+            "entry_price": 10.88,
+            "entry_basis_bar": "K1",
+            "entry_basis_extreme": "high",
+            "entry_rule": "K1 高点上方 1 跳动",
+            "take_profit_price": 10.94,
+            "stop_loss_price": 10.81,
+            "reasoning": "方程不通过但仍写突破单",
+            "diagnosis_confidence": 58,
+            "diagnosis_confidence_reasoning": "t",
+            "trade_confidence": 30,
+            "trade_confidence_reasoning": "t",
+            "estimated_win_rate": 45,
+            "estimated_win_rate_reasoning": "t",
+            "key_factors": [],
+            "watch_points": [],
+            "risk_assessment": "t",
+            "invalidation_condition": "t",
+        },
+        "diagnosis_summary": {
+            "cycle_position": "trading_range",
+            "direction": "neutral",
+            "key_signals": [],
+        },
+        "decision_trace": [
+            {
+                "node_id": "10.3",
+                "question": "交易者方程是否通过？",
+                "answer": "否",
+                "reason": "RR 0.86:1，45% 胜率方程不通过",
+                "bar_range": "K1",
+            },
+            {
+                "node_id": "14.0",
+                "question": "是否违反禁止行为清单？",
+                "answer": "是",
+                "reason": "方程不通过仍强行交易",
+                "bar_range": "不适用",
+            },
+        ],
+        "terminal": {
+            "node_id": "14.0",
+            "outcome": "reject",
+            "label": "禁止行为",
+        },
+    }
+
+
+def test_original_mode_does_not_apply_local_103_no_order_sync() -> None:
+    """Original analysis mode should preserve upstream Stage 2 normalization behavior."""
+    payload = _payload_103_no_but_prices_remain()
+
+    out = normalize_stage2(payload, analysis_mode="original")
+
+    trace_103 = next(n for n in out["decision_trace"] if n.get("node_id") == "10.3")
+    assert out["decision"]["order_type"] == "不下单"
+    assert out["decision"]["entry_price"] is None
+    assert "程序终态同步" not in trace_103["reason"]
+
+
+def test_optimized_mode_keeps_local_103_no_order_sync() -> None:
+    """Optimized analysis mode keeps local repairs that reduce bad trade outputs."""
+    payload = _payload_103_no_but_prices_remain()
+
+    out = normalize_stage2(payload, analysis_mode="optimized")
+
+    assert out["decision"]["order_type"] == "不下单"
+    assert out["decision"]["entry_price"] is None
+    assert out["terminal"]["node_id"] == "10.3"
+    trace_103 = next(n for n in out["decision_trace"] if n.get("node_id") == "10.3")
+    assert "程序终态同步" in trace_103["reason"]
+
+
 def test_signal_bar_bumped_when_same_seq_as_entry() -> None:
     obj = {
         "decision": {

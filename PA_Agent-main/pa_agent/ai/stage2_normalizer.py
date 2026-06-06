@@ -47,7 +47,7 @@ def _trace_node_answer(trace: Any, node_id: str) -> str | None:
     return None
 
 
-def _section14_violated(trace: Any) -> bool:
+def _section14_violated(trace: Any, *, normalize_denial_answer: bool = False) -> bool:
     """Return True only when §14 answer is 是 AND the reason text confirms a violation.
 
     Background: §14 question is "是否触犯禁止行为清单？"
@@ -75,7 +75,8 @@ def _section14_violated(trace: Any) -> bool:
         reason = str(item.get("reason", "") or "")
         if any(phrase in reason for phrase in _DENIAL_PHRASES):
             # AI wrote answer=是 but reason says no violation — ignore (AI used wrong answer)
-            item["answer"] = "否"
+            if normalize_denial_answer:
+                item["answer"] = "否"
             logger.debug(
                 "_section14_violated: node %s answer=是 but reason contains denial phrase; "
                 "treating as NOT violated (AI should use answer=否 for no-violation)",
@@ -114,7 +115,9 @@ def _set_trace_node_answer(
         return
 
 
-def _coerce_decision_no_order(out: dict[str, Any]) -> bool:
+def _coerce_decision_no_order(
+    out: dict[str, Any], *, analysis_mode: str = "original"
+) -> bool:
     """When trace/terminal reject a trade, clear decision prices (common model slip)."""
     decision = out.get("decision")
     if not isinstance(decision, dict):
@@ -135,7 +138,7 @@ def _coerce_decision_no_order(out: dict[str, Any]) -> bool:
         triggers.append("10.3=否")
     if outcome in ("wait", "reject"):
         triggers.append(f"terminal.outcome={outcome}")
-    if _section14_violated(trace):
+    if _section14_violated(trace, normalize_denial_answer=analysis_mode == "optimized"):
         triggers.append("§14触犯")
 
     if not triggers:
@@ -316,7 +319,9 @@ def _normalize_next_cycle_prediction(prediction: dict[str, Any]) -> None:
         prediction["direction"] = None
 
 
-def _normalize_next_bar_prediction(prediction: dict[str, Any]) -> None:
+def _normalize_next_bar_prediction(
+    prediction: dict[str, Any], *, analysis_mode: str = "original"
+) -> None:
     """In-place normalize next_bar_prediction common model quirks. Idempotent."""
     if not isinstance(prediction, dict):
         return
@@ -329,11 +334,14 @@ def _normalize_next_bar_prediction(prediction: dict[str, Any]) -> None:
     feats = prediction.get("features_used")
     if not isinstance(feats, list):
         feats = []
-    feats = [
-        f
-        for f in feats
-        if isinstance(f, str) and f in _NEXT_BAR_FEATURES_USED_ALLOWED
-    ]
+    if analysis_mode == "optimized":
+        feats = [
+            f
+            for f in feats
+            if isinstance(f, str) and f in _NEXT_BAR_FEATURES_USED_ALLOWED
+        ]
+    else:
+        feats = [f for f in feats if isinstance(f, str)]
     if "stage1_diagnosis" not in feats:
         feats.insert(0, "stage1_diagnosis")
     seen: set[str] = set()
@@ -432,11 +440,12 @@ def normalize_stage2(
     kline_frame: Any = None,
     decision_stance: str | None = None,
     stage1_json: dict[str, Any] | None = None,
+    analysis_mode: str = "original",
 ) -> dict[str, Any]:
     """Return a copy of *obj* with decision_trace quirks corrected."""
     out = copy.deepcopy(obj)
     frame_max = _max_bar_seq_from_frame(kline_frame)
-    _coerce_decision_no_order(out)
+    _coerce_decision_no_order(out, analysis_mode=analysis_mode)
     decision = out.get("decision")
     if isinstance(decision, dict) and normalize_breakout_basis_extreme(decision):
         logger.debug(
@@ -466,8 +475,9 @@ def normalize_stage2(
         normalization_mode=normalization_mode,
         default_max_seq=frame_max,
     )
+    original_mode_snapshot = copy.deepcopy(out) if analysis_mode != "optimized" else None
     _coerce_decision_when_trade_metrics_fail(out, decision_stance=decision_stance)
-    _coerce_decision_no_order(out)
+    _coerce_decision_no_order(out, analysis_mode=analysis_mode)
     decision = out.get("decision")
     terminal = out.get("terminal")
     if (
@@ -500,6 +510,8 @@ def normalize_stage2(
                 suffix = "（程序终态同步：最终决策为不下单，交易者方程视为未通过。）"
                 if suffix not in base:
                     item["reason"] = f"{base}{suffix}".strip()
+    if original_mode_snapshot is not None:
+        out = original_mode_snapshot
 
     bar_analysis = out.get("bar_analysis")
     decision = out.get("decision")
@@ -529,7 +541,7 @@ def normalize_stage2(
     # Next bar prediction normalization (R8.6: only when field exists)
     pred = out.get("next_bar_prediction")
     if isinstance(pred, dict):
-        _normalize_next_bar_prediction(pred)
+        _normalize_next_bar_prediction(pred, analysis_mode=analysis_mode)
 
     # Next cycle prediction normalization (only when field exists)
     pred_c = out.get("next_cycle_prediction")

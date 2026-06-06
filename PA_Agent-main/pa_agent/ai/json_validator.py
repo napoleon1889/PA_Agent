@@ -112,6 +112,14 @@ def _strip_fences(text: str) -> str:
         t = t.replace(bad, good)
     t = "".join(ch for ch in t if ch >= " " or ch in "\t\n\r")
 
+    # Priority: find an embedded ```json ... ``` fence anywhere in text.
+    m_embedded = _FENCE_RE.search(t)
+    if m_embedded:
+        t = m_embedded.group(1).strip()
+        return _repair_unescaped_quotes(
+            _repair_semicolon_separator(_extract_outer_json_object(t))
+        )
+
     # Fully fenced ```json ... ```
     if t.startswith("```"):
         m = _FENCE_RE.search(t)
@@ -123,7 +131,9 @@ def _strip_fences(text: str) -> str:
     # Common model mistake: raw JSON + trailing ``` only
     t = _TRAILING_FENCE_RE.sub("", t).strip()
 
-    return _repair_unescaped_quotes(_extract_outer_json_object(t))
+    return _repair_unescaped_quotes(
+        _repair_semicolon_separator(_extract_outer_json_object(t))
+    )
 
 
 # ── Unescaped quote repair ────────────────────────────────────────────────────
@@ -138,6 +148,43 @@ def _repair_unescaped_quotes(text: str) -> str:
     non-whitespace character is structural (`,`, `:`, `}`, `]`, or EOF).
     """
     return _repair_unescaped_quotes_with_end_chars(text, _STRING_END_CHARS)
+
+
+def _repair_semicolon_separator(text: str) -> str:
+    """Replace stray semicolons used as field separators outside JSON strings."""
+    out: list[str] = []
+    in_string = False
+    escape = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            out.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ";":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in ('"', "}", "]"):
+                out.append(",")
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _repair_unescaped_quotes_with_end_chars(text: str, end_chars: frozenset) -> str:
@@ -258,6 +305,33 @@ def _balance_json_brackets(text: str) -> str:
     return text + closers
 
 
+def _inject_stage2_no_json_stub(raw_text: str) -> str | None:
+    """Return upstream-compatible Stage 2 no-order stub for prose-only output."""
+    stripped = raw_text.strip()
+    if "{" in stripped or len(stripped) < 20:
+        return None
+    return (
+        '{"_auto_stub":true,'
+        '"decision":{"order_direction":null,"order_type":"不下单",'
+        '"entry_price":null,"entry_basis_bar":null,"entry_basis_extreme":null,'
+        '"entry_rule":null,"take_profit_price":null,"stop_loss_price":null,'
+        '"reasoning":"模型未输出JSON，程序自动注入不下单骨架（请重新提交分析）",'
+        '"diagnosis_confidence":0,"diagnosis_confidence_reasoning":"",'
+        '"trade_confidence":0,"trade_confidence_reasoning":"",'
+        '"estimated_win_rate":null,"estimated_win_rate_reasoning":"",'
+        '"key_factors":[],"watch_points":[],"risk_assessment":"",'
+        '"invalidation_condition":""},'
+        '"diagnosis_summary":{"cycle_position":"unknown","direction":"neutral","key_signals":[]},'
+        '"bar_analysis":{"always_in":"neutral","last_closed_bar":"K1","bar_type":"other",'
+        '"signal_bar":{"bar":null,"quality":"invalid","pattern":"none","reason":"无JSON输出"},'
+        '"entry_bar":{"bar":null,"strength":"not_triggered","follow_through":false,'
+        '"still_valid":false,"freshness":"invalid"},'
+        '"second_entry":{"is_second_entry":false,"type":"none"}},'
+        '"decision_trace":[],'
+        '"terminal":{"node_id":"AUTO","outcome":"wait","label":"模型未输出JSON，自动降级为等待"}}'
+    )
+
+
 def _inject_stage1_missing_tail(text: str) -> str:
     """Append minimal gate fields when the model stopped after bar_by_bar_summary."""
     lowered = text.lower()
@@ -334,6 +408,7 @@ class JsonValidator:
         stage1_json: dict[str, Any] | None = None,
         incremental_new_bar_count: int = 0,
         incremental_previous_stage1: dict[str, Any] | None = None,
+        analysis_mode: str = "original",
     ) -> Result:
         """Validate *raw_text* against the schema for *stage*.
 
@@ -343,6 +418,30 @@ class JsonValidator:
 
         # ── Category d: plain text (no JSON at all) ───────────────────────────
         stripped = _strip_fences(raw_text)
+        if not stripped.startswith("{") and not stripped.startswith("["):
+            if stage == "stage2" and analysis_mode == "original":
+                stub = _inject_stage2_no_json_stub(raw_text)
+                if stub is not None:
+                    logger.warning(
+                        "Stage2 response contained no JSON; injecting no-order stub. "
+                        "Raw length=%d",
+                        len(raw_text),
+                    )
+                    stripped = stub
+                else:
+                    return ValidationError(
+                        category="d",
+                        stage=stage,
+                        raw_text=raw_text,
+                        message="Response is plain text, not JSON",
+                    )
+            else:
+                return ValidationError(
+                    category="d",
+                    stage=stage,
+                    raw_text=raw_text,
+                    message="Response is plain text, not JSON",
+                )
         if not stripped.startswith("{") and not stripped.startswith("["):
             return ValidationError(
                 category="d",
@@ -359,7 +458,11 @@ class JsonValidator:
             # where a literal ``"`` inside a string value happens to be followed
             # by ``}`` or ``]`` — the conservative heuristic in _strip_fences
             # misclassifies it as a string terminator).
-            aggressive = _try_repair_unescaped_quotes(stripped)
+            aggressive = (
+                _try_repair_unescaped_quotes(stripped)
+                if analysis_mode == "optimized"
+                else None
+            )
             if aggressive is not None:
                 try:
                     obj = json.loads(aggressive)
@@ -433,6 +536,8 @@ class JsonValidator:
                 normalization_mode=norm_mode,
                 kline_frame=kline_frame,
                 decision_stance=decision_stance,
+                stage1_json=stage1_json,
+                analysis_mode=analysis_mode,
             )
 
         # ── Schema validation (b and c) ───────────────────────────────────────

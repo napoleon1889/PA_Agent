@@ -745,6 +745,7 @@ class TwoStageOrchestrator:
             decision_stance=record.meta.decision_stance,
             kline_frame=frame,
             stage1_json=stage1_json,
+            analysis_mode=analysis_mode,
         )
 
         if isinstance(result_s2, ValidationError):
