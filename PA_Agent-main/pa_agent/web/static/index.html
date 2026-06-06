@@ -184,6 +184,18 @@
               <span class="value">{{ summaryMetrics.directionProb }}</span>
             </div>
             <div class="metric">
+              <span class="label">下一根K线</span>
+              <span class="value">{{ summaryMetrics.nextBarProb }}</span>
+            </div>
+            <div class="metric">
+              <span class="label">市场置信度</span>
+              <span class="value">{{ summaryMetrics.marketConf }}</span>
+            </div>
+            <div class="metric">
+              <span class="label">交易置信度</span>
+              <span class="value">{{ summaryMetrics.tradeConf }}</span>
+            </div>
+            <div class="metric">
               <span class="label">关键上破</span>
               <span class="value up">{{ summaryMetrics.resistance }}</span>
             </div>
@@ -689,9 +701,14 @@
           const pred = d.next_bar_prediction || {};
           const probs = pred.probabilities || d.probabilities || {};
           const elapsed = firstValue(d.elapsed_s, d.elapsed_seconds, d.duration_s, analysisElapsedSeconds.value);
+          const diagConf = firstValue(d.diagnosis_confidence, d.confidence);
+          const tradeConf = firstValue(d.trade_confidence);
           return {
             finalAction: firstValue(d.order_type, d.order_direction, d.final_action, "等待"),
             directionProb: `多 ${formatPercent(probs.bullish)} / 空 ${formatPercent(probs.bearish)} / 中 ${formatPercent(probs.neutral)}`,
+            nextBarProb: pred.direction ? `${pred.direction === 'bullish' ? '↑' : pred.direction === 'bearish' ? '↓' : '–'} ${formatPercent(probs.bullish)}/${formatPercent(probs.bearish)}/${formatPercent(probs.neutral)}` : '--',
+            marketConf: diagConf != null ? `${Math.round(diagConf)}%` : '--',
+            tradeConf: tradeConf != null ? `${Math.round(tradeConf)}%` : '--',
             resistance: formatPrice(firstValue(d.key_breakout, d.resistance, d.resistance_zone, d.take_profit_price)),
             support: formatPrice(firstValue(d.support_zone, d.support, d.stop_loss_price)),
             elapsed: formatDuration(elapsed),
@@ -890,6 +907,7 @@
           else if (state === "error") flowStep.value = 3;
         }
 
+        watch(decision, () => { if (frame.value) drawKline(); });
         watch(aiView, (v) => {
           document.body.dataset.view = v;
           if (v === 'flow') {
@@ -1034,26 +1052,32 @@
             }
           });
 
-          // EMA lines
+          // EMA lines — draw over full bar width using bars.length for gap
           function drawEMA(points, colorVar, width) {
-            const arr = points.slice().reverse();
+            if (!points || points.length === 0) return;
+            const n = bars.length;          // align with bar count
+            const reversed = points.slice().reverse();
+            // Pad front with NaN so EMA aligns to rightmost bars
+            const pad = n - reversed.length;
+            const padded = Array(pad).fill(NaN).concat(reversed);
             ctx.strokeStyle = getCssVar(colorVar);
             ctx.lineWidth = width;
             ctx.beginPath();
             let started = false;
-            arr.forEach((p, i) => {
-              if (isNaN(p)) return;
+            for (let i = 0; i < n; i++) {
+              const p = padded[i];
+              if (p === null || p === undefined || isNaN(p)) { started = false; continue; }
               const x = marginLeft + gap * i + gap / 2;
               const y = marginTop + chartH * (1 - (p - minP) / (maxP - minP));
               if (!started) { ctx.moveTo(x, y); started = true; }
               else ctx.lineTo(x, y);
-            });
+            }
             ctx.stroke();
           }
           if (indicators) {
-            drawEMA(indicators.ema10 || [], "--chart-line-2", 1.5);
-            drawEMA(indicators.ema20 || [], "--chart-line", 2);
-            drawEMA(indicators.ema60 || [], "--chart-line-3", 1.5);
+            drawEMA(indicators.ema10, "--chart-line-2", 1.5);
+            drawEMA(indicators.ema20, "--chart-line", 2);
+            drawEMA(indicators.ema60, "--chart-line-3", 1.5);
           }
 
           // Volume bars
@@ -1084,17 +1108,18 @@
             const y = marginTop + chartH * (1 - (level.price - minP) / (maxP - minP));
             if (y < marginTop || y > marginTop + chartH) return;
             ctx.strokeStyle = level.color;
-            ctx.lineWidth = 1;
-            ctx.setLineDash([5, 5]);
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([6, 4]);
             ctx.beginPath();
             ctx.moveTo(marginLeft, y);
-            ctx.lineTo(w - marginRight, y);
+            ctx.lineTo(marginLeft + chartW, y);
             ctx.stroke();
             ctx.setLineDash([]);
+            // Label at right edge of chart area
             ctx.fillStyle = level.color;
-            ctx.font = "11px var(--font-mono)";
-            ctx.textAlign = "left";
-            ctx.fillText(`${level.label} ${level.price}`, w - marginRight + 4, y + 4);
+            ctx.font = "bold 11px var(--font-mono)";
+            ctx.textAlign = "right";
+            ctx.fillText(`${level.label} ${level.price}`, marginLeft + chartW - 4, y - 4);
           });
 
           // Direction marker on newest bar
@@ -1269,6 +1294,8 @@
                       decision.value = data.decision || data;
                       const now = new Date();
                       streamMessages.value.push({ title: "阶段二 · 交易决策", text: JSON.stringify(data), time: `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`, stage: '2' });
+                      // Redraw chart to show entry/SL/TP lines
+                      drawKline();
                     }
                   } catch (err) { console.warn("SSE parse error:", err); }
                 }

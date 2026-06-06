@@ -374,7 +374,7 @@ html, body {
 /* Summary strip */
 .summary-strip {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 8px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
@@ -415,14 +415,23 @@ html, body {
   overflow: hidden;
 }
 .section-title {
-  height: 38px;
+  min-height: 38px;
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0 12px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   font-weight: 700; font-size: 13px;
   background: var(--surface-3);
+  flex-shrink: 0;
+  gap: 8px;
 }
-.decision-list { display: grid; gap: 1px; background: var(--border); overflow: auto; flex: 1 1 auto; min-height: 0; }
+.section-title > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+}
+.decision-list { display: grid; gap: 1px; background: var(--border); overflow: visible; flex: 0 0 auto; min-height: 0; }
 .decision-row {
   display: grid; grid-template-columns: 110px 1fr; gap: 8px;
   padding: 10px 12px; background: var(--surface-2);
@@ -621,11 +630,12 @@ body[data-state="error"] .stream-block { display: none; }
    Confidence Badge — large colored pill for decision direction
    =========================================================== */
 .confidence-badge {
-  display: inline-flex; align-items: center; gap: 8px;
-  height: 36px; padding: 0 16px;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 12px;
   border-radius: 8px;
-  font-size: 15px; font-weight: 800;
+  font-size: 13px; font-weight: 800;
   letter-spacing: 0.02em;
+  flex-shrink: 0;
 }
 .confidence-badge.long {
   color: #86efac;
@@ -743,6 +753,7 @@ body[data-state="error"] .stream-block { display: none; }
   overflow: auto;
   flex: 1 1 auto;
   min-height: 0;
+  max-height: 320px;
 }
 .reasoning-list li {
   counter-increment: reason;
