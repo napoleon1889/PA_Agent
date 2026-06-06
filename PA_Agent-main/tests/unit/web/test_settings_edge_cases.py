@@ -36,10 +36,10 @@ class TestSettingsEdgeCases:
         app = create_app()
         client = TestClient(app)
 
-        # First, set a real API key
+        # First, set a placeholder API key value
         client.post(
             "/api/settings",
-            json={"provider": {"api_key": "sk-real-key-123"}},
+            json={"provider": {"api_key": "TEST_API_KEY_VALUE"}},
         )
 
         # Now send *** sentinel — should NOT overwrite
@@ -58,10 +58,10 @@ class TestSettingsEdgeCases:
         app = create_app()
         client = TestClient(app)
 
-        # First, set a real license key
+        # First, set a placeholder license value
         client.post(
             "/api/settings",
-            json={"general": {"rqdata_license_key": "license-abc-123"}},
+            json={"general": {"rqdata_license_key": "TEST_RQDATA_LICENSE_VALUE"}},
         )
 
         # Now send *** sentinel — should NOT overwrite
